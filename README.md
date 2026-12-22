@@ -44,16 +44,13 @@ All commands need Node.js 22 or newer and the installed toolkit.
 | `init-github` | A writable project directory and configured GitHub owner and repository. Generation works offline. |
 | `create-pr` | Git, a checked-out branch, a local base ref, a PR template and authenticated GitHub CLI (`gh`) with PR access. |
 | `promote-release` | Git, fetch access to both configured branches on `origin` and authenticated `gh` with PR access. |
-| `bootstrap-github` | Bash, Git, `sed`, `head`, `dirname`, the configured YAML files and authenticated `gh`. Preview reads GitHub. Applying changes requires access to settings, rulesets, branches, labels, milestones and the owner's Projects. |
+| `bootstrap-github` | Git checkout with an `origin` remote, authenticated `gh`, a configured repository identity, and files and permissions for the selected scopes. Use a GitHub CLI with `gh api --paginate --slurp` support for list operations. |
 
-Run `gh auth login` and verify the account with `gh auth status`. Before
-bootstrap, check the target with `gh repo view --json nameWithOwner`. Bootstrap
-uses the repository resolved by `gh`. The owner and repository in the config
-are used for generation. Keep GitHub and registry credentials outside the file.
-
-On Windows, run the Bash examples and bootstrap in Git Bash. Check that
-`node`, `bash`, `git`, `gh` and the Unix utilities above are on that shell's
-PATH. Install mise and Lefthook separately if using their tasks and hooks.
+Run `gh auth login` and verify the account with `gh auth status`. Keep GitHub
+and registry credentials outside the configuration file. Bootstrap runs in
+Node.js. On Windows, use Git Bash for the shell examples and check that
+`node`, `git` and `gh` are on PATH. Install mise and Lefthook separately if
+using their tasks and hooks.
 
 1. Install the package, then copy
    `node_modules/@norbraet/orbi-dev-tools/templates/orbi-dev-tools.json` to
@@ -68,11 +65,10 @@ PATH. Install mise and Lefthook separately if using their tasks and hooks.
 4. Run `pnpm exec orbi-dev-tools init-github` to generate the GitHub baseline.
    Review the generated files, adjust ownership and application checks, and
    commit them on an issue branch rather than a protected branch.
-5. Run `pnpm exec orbi-dev-tools bootstrap-github --dry-run` to inspect the
-   planned changes, then run it without `--dry-run` when ready to apply them.
-   Bootstrap enables Discussions, sets workflow permissions, creates the
-   integration branch from the existing release branch when missing, makes
-   integration the default branch, and configures the branch ruleset.
+5. Run `pnpm exec orbi-dev-tools bootstrap-github --dry-run` to verify the
+   target and inspect the planned changes. The default scope is **labels only**.
+   Review the [bootstrap scopes](#bootstrap-scopes) before selecting other
+   resources. Repeat the same command without `--dry-run` to apply the changes.
 
 The generated CI assumes the consuming project defines `mise run setup` and
 `mise run check`. For a pnpm project, setup can run
@@ -93,8 +89,8 @@ missing settings use defaults and explicitly configured arrays replace defaults.
 
 The nearest file supplies all overrides, including when invoked from a
 subdirectory. Its directory is the project root. With no file, commands use
-defaults in the current directory except `init-github`, which requires the
-repository identity. Use JSON objects for the root and each section. Unknown
+defaults in the current directory except `init-github` and `bootstrap-github`,
+which require the repository identity. Use JSON objects for the root and each section. Unknown
 keys, explicit `null`, blank strings and duplicate list entries are rejected.
 
 | Field | Default | Accepted values |
@@ -105,8 +101,10 @@ keys, explicit `null`, blank strings and duplicate list entries are rejected.
 | `commits.allowedTypes` | `feat`, `fix`, `deps`, `docs`, `refactor`, `perf`, `test`, `chore`, `build`, `ci`, `style`, `revert` | Nonempty array of tokens starting with an ASCII letter or digit, followed by letters, digits, dots, underscores, plus signs or hyphens |
 | `pullRequests.template` | `.github/PULL_REQUEST_TEMPLATE.md` | Relative file path |
 | `pullRequests.requireIssueBranchPrefix` | `true` | Boolean |
-| `github.owner` | Unset | Login without `@`, required for generation |
-| `github.repositoryName` | Unset | Repository name without an owner or URL, required for generation |
+| `github.host` | `github.com` | GitHub hostname without a protocol, port or path |
+| `github.bootstrap` | `["labels"]` | Nonempty array of unique [scope names](#bootstrap-scopes) |
+| `github.owner` | Unset | Login without `@`, required for generation and bootstrap |
+| `github.repositoryName` | Unset | Repository name without an owner or URL, required for generation and bootstrap |
 | `github.projectName` | `Project Delivery` during generation | Single-line plain YAML title. Avoid a colon followed by whitespace or a trailing colon, and avoid YAML comments. |
 | `github.labelsFile` | `.github/labels.yml` | Relative file path |
 | `github.milestonesFile` | `.github/milestones.yml` | Relative file path |
@@ -188,25 +186,95 @@ orbi-dev-tools promote-release
 orbi-dev-tools bootstrap-github --dry-run
 ```
 
-`bootstrap-github` synchronizes the configured labels, milestones, GitHub
-Project, default workflow permissions, integration branch, and branch ruleset.
-Use `--dry-run` to inspect its proposed changes before applying them.
+## Bootstrap scopes
 
-Bootstrap requires Node.js, Bash, Git, and an authenticated GitHub CLI (`gh`).
+Set `github.host`, `github.owner` and `github.repositoryName` for the intended
+checkout. The hostname defaults to `github.com`. Before applying changes,
+bootstrap compares this identity with the fetch URL of `origin` and the URL
+and owner/name from `gh repo view`. It rejects conflicting `GH_HOST` or
+`GH_REPO` overrides. On a fork, check `git remote get-url origin` and
+`gh repo view --json url,nameWithOwner` if GitHub CLI defaults to upstream.
+Use an HTTPS or SSH remote with the actual hostname. SSH aliases and custom
+ports cannot be verified. Repository operations use the verified host and
+repository. Project operations use its owner and the resolved node IDs.
+
+Choose persistent scopes in `github.bootstrap` or use `--only` for one run.
+The comma-separated list **replaces** the configured selection. For example,
+the following preview requires only the labels file and repository discovery.
+Applying it needs label write access. It leaves Projects and repository
+policies untouched even if the configuration selects them.
+
+```sh
+pnpm exec orbi-dev-tools bootstrap-github --only labels --dry-run
+```
+
+| Scope | Managed change |
+| --- | --- |
+| `labels` | Create or update labels from `github.labelsFile`. |
+| `milestones` | Create or update milestones from `github.milestonesFile`. |
+| `project` | Find or create the owner's Project, update its metadata, link this repository and add missing fields from `github.projectFile`. Requires Projects access. |
+| `discussions` | Enable Discussions. Check the generated issue form contact link if leaving Discussions disabled. |
+| `branches` | Create the integration branch from the release branch when missing. |
+| `default-branch` | Make integration the default. It must exist or be created with `branches` in the same run. |
+| `rulesets` | Manage the named branch ruleset for release and integration, including the configured required checks. Review the rendered rules before applying. |
+| `workflow-write` | Grant the default workflow token write permissions. |
+| `workflow-approvals` | Allow GitHub Actions to approve pull requests. |
+
+Prefer explicit permissions in individual workflow jobs. Each of the last two
+settings requires separate selection. Omitted scopes retain existing settings.
+Selecting fewer scopes does not undo earlier changes.
+
+### Migrating an existing setup
+
+Older versions attempted every operation. To restore the two-branch workflow
+with labels, milestones, a Project, Discussions and the ruleset, preview this
+selection from the consuming project. Check that the generated workflows
+supply the required job names before enabling the ruleset.
+
+```sh
+pnpm exec orbi-dev-tools bootstrap-github --dry-run \
+  --only labels,milestones,project,discussions,branches,default-branch,rulesets
+```
+
+To persist this selection, set the following fields inside the existing
+configuration, keeping your own identity and branch names.
+
+```json
+{
+  "github": {
+    "owner": "example-owner",
+    "repositoryName": "example-repository",
+    "bootstrap": ["labels", "milestones", "project", "discussions", "branches", "default-branch", "rulesets"]
+  }
+}
+```
+
+The previous workflow permission changes require additionally selecting
+`workflow-write` and `workflow-approvals`. Direct invocations of
+`scripts/bootstrap-github.sh` now delegate to the CLI. Move old
+`ORBI_DEV_TOOLS_*` path, branch and check overrides into the corresponding
+JSON fields and unset them before running the wrapper.
+
+Both preview and apply validate the selected files and complete discovery
+before writing. Ambiguous Project titles, conflicting rulesets and failed
+reads stop the run. Preview performs live reads and cannot guarantee write
+access. A write failure can leave earlier operations applied. Review a new
+preview before retrying.
+
+### Resource definitions
+
 Labels are parsed with the package's runtime `yaml` dependency, so multiline,
 inline, and block YAML mappings are supported. The configured labels file must
 contain a `labels` array; each entry needs a nonempty string `name`, a quoted
 six-digit hexadecimal `color` (without `#`), and a string `description`.
 Use `labels: []` to skip labels intentionally. Invalid definitions stop bootstrap
-before any GitHub changes. Dry-run prints label commands without applying them.
+before any GitHub changes. Preview lists the selected labels.
 
-Milestone and Project parsing currently expects the structure shown in the
-shipped templates: double-quoted milestone titles/descriptions, plain Project
-title/description values, a `readme: |` block followed by `fields:`, and inline
-option lists under `fields:` followed by `workflows:`. LF and CRLF files work.
-Keep that layout when editing these two files. Project fields are created when
-missing; existing field options are left unchanged. Project views and built-in
-workflows listed in the template require manual setup in GitHub.
+Milestones and Projects use the YAML structure in the shipped templates.
+A milestone may specify a `previous_title` for renaming. Project fields are
+created when missing and existing field options are preserved. Configure
+views and built-in workflows manually. Bootstrap checks all visible pages for duplicate titles,
+existing fields and repository links before applying changes.
 
 The default branch ruleset requires `Quality checks` and `conventional-title`,
 matching the generated CI and PR-title workflows. If you rename those jobs or
@@ -223,9 +291,11 @@ For example:
 }
 ```
 
-Inspect the ruleset JSON with `bootstrap-github --dry-run`, then run bootstrap
-without `--dry-run` to apply the updated requirements. When invoking the Bash
-script directly, pass the list as JSON in `ORBI_DEV_TOOLS_REQUIRED_STATUS_CHECKS`.
+Inspect the ruleset JSON with `bootstrap-github --only rulesets --dry-run`.
+The managed name is `Protect <release> and <integration>`. For custom branch
+names, review any legacy ruleset named `Protect main and develop` separately.
+A matching repository ruleset must target the same two branches. Existing
+review rules and other unrelated protections are retained.
 
 ## Development
 

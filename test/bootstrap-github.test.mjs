@@ -1,164 +1,298 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { spawnSync } from "node:child_process";
 import { parse } from "yaml";
+import { bootstrapGitHub } from "../src/bootstrap-github.mjs";
+import { bootstrapScopes } from "../src/bootstrap-options.mjs";
 
-const workflowChecks = ["ci.yml", "pr-title.yml"].flatMap((file) => {
-  const workflow = parse(readFileSync(
-    new URL(`../templates/github/workflows/${file}`, import.meta.url), "utf8",
-  ));
-  return Object.entries(workflow.jobs).map(([id, job]) => job.name ?? id);
+const template = name => readFileSync(new URL(`../templates/github/${name}.yml`, import.meta.url), "utf8");
+const workflowChecks = ["ci", "pr-title"].flatMap(name =>
+  Object.entries(parse(template("workflows/" + name)).jobs).map(([id, job]) => job.name ?? id));
+const repo = "example/repository";
+const ruleset = { name: "Protect main and develop", source: repo, source_type: "Repository", target: "branch", id: 8 };
+const project = { title: "Example Delivery", id: "project-id", viewerCanUpdate: true };
+const connection = (nodes, endCursor = null) => ({ nodes, pageInfo: { hasNextPage: !!endCursor, endCursor } });
+
+function fixture(t, github = {}, files = []) {
+  const root = mkdtempSync(join(tmpdir(), "orbi bootstrap-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const key of ["GH_REPO", "GH_HOST"]) {
+    const original = process.env[key];
+    delete process.env[key];
+    t.after(() => {
+      if (original === undefined) delete process.env[key];
+      else process.env[key] = original;
+    });
+  }
+  writeFileSync(join(root, ".orbi-dev-tools.json"), JSON.stringify({
+    github: { owner: "example", repositoryName: "repository", ...github },
+  }));
+  mkdirSync(join(root, ".github"));
+  const file = (name, value) => writeFileSync(join(root, ".github", name + ".yml"), value);
+  for (const name of files) {
+    file(name, template(name).replace("{{PROJECT_NAME}}", project.title).replace(/\r?\n/g, "\r\n"));
+  }
+
+  const host = github.host || "github.com";
+  const state = {
+    origin: `git@${host}:${repo}.git`,
+    view: { url: `https://${host}/${repo}`, nameWithOwner: repo, id: "repo-id",
+      defaultBranchRef: { name: "main" }, hasDiscussionsEnabled: false },
+    branches: [[{ name: "main", commit: { sha: "release-sha" } }]],
+    rulesets: [[]], milestones: [[]], projects: [connection([])],
+    ruleset: {
+      ...ruleset,
+      conditions: { ref_name: { include: ["refs/heads/main", "refs/heads/develop"], exclude: [] } },
+      rules: [{ type: "required_signatures" }, { type: "pull_request", parameters: { required_approving_review_count: 2 } }],
+    },
+    permissions: { default_workflow_permissions: "read", can_approve_pull_request_reviews: false },
+    details: { fields: connection([]), repositories: connection([]) },
+  };
+  const writes = [];
+  const calls = [];
+  const output = [];
+  t.mock.method(console, "log", line => output.push(line));
+
+  function execute(command, args, { env, input }) {
+    calls.push([command, ...args]);
+    if (command === "git") {
+      assert.deepEqual(args, ["remote", "get-url", "origin"]);
+      return state.origin;
+    }
+    assert.equal(command, "gh");
+    if (args[0] === "repo") {
+      assert.equal(env.GH_REPO, "");
+      return JSON.stringify(state.view);
+    }
+    assert.equal(env.GH_HOST, host);
+    assert.equal(env.GH_REPO, host + "/" + repo);
+    if (args[0] === "label") {
+      assert.equal(args[args.indexOf("--repo") + 1], host + "/" + repo);
+      writes.push({ action: "label", args });
+      return "";
+    }
+    assert.deepEqual(args.slice(0, 3), ["api", "--hostname", host]);
+    const endpoint = args[3];
+    const body = input && JSON.parse(input);
+    if (endpoint === "graphql") {
+      const { query, variables } = body;
+      if (query.startsWith("query Projects(")) {
+        assert.equal(variables.repo, "repo-id");
+        const projectsV2 = state.projects[variables.after ?? 0];
+        return JSON.stringify({ data: { node: { owner: { id: "owner-id", projectsV2 } } } });
+      }
+      if (query.startsWith("query ProjectFields(") || query.startsWith("query ProjectRepositories(")) {
+        assert.equal(variables.id, project.id);
+        return JSON.stringify({ data: { node: variables.after ? state.nextDetails : state.details } });
+      }
+      assert.match(query, /^mutation /);
+      writes.push({ action: query.split(/[ (]/)[1], body: variables.input });
+      return JSON.stringify({ data: { createProjectV2: { projectV2: { id: project.id } } } });
+    }
+    assert.ok(endpoint.startsWith("repos/" + repo));
+    const path = endpoint.slice(("repos/" + repo).length);
+    if (args.includes("--method")) {
+      writes.push({ action: args[args.indexOf("--method") + 1], path, body });
+      return "";
+    }
+    assert.equal(input, undefined);
+    if (path === "/rulesets/8") return JSON.stringify(state.ruleset);
+    if (path === "/actions/permissions/workflow") return JSON.stringify(state.permissions);
+    assert.deepEqual(args.slice(4), ["--paginate", "--slurp"]);
+    const key = path.slice(1).split("?")[0];
+    if (state.denied === key) throw new Error("HTTP 403: permission denied");
+    assert.ok(["branches", "rulesets", "milestones"].includes(key));
+    return JSON.stringify(state[key]);
+  }
+  return { state, file, writes, calls, output, run: (...args) => bootstrapGitHub(args, { cwd: root, execute }) };
+}
+
+test("defaults to labels alone and pins a verified SSH origin, API host and repository", async t => {
+  const f = fixture(t, { host: "git.example.org" }, ["labels"]);
+  await f.run();
+  assert.ok(f.output[0].includes("git.example.org/example/repository"));
+  assert.equal(f.writes.length, 13);
+  assert.equal(f.calls.length, 15);
+  assert.equal(f.calls[1].at(-1), "url,nameWithOwner");
+  assert.ok(f.writes.every(write => write.action === "label"));
+  assert.equal(f.writes[0].args[2], "status: needs-triage");
+  assert.equal(f.writes[12].args[2], "area: devx-ci");
 });
 
-const bootstrap = fileURLToPath(new URL("../scripts/bootstrap-github.sh", import.meta.url));
-const template = fileURLToPath(new URL("../templates/github/labels.yml", import.meta.url));
-const bash = process.platform === "win32"
-  ? join(process.env.ProgramFiles ?? "C:/Program Files", "Git/bin/bash.exe")
-  : "bash";
-const bashAvailable = spawnSync(bash, ["--version"]).status === 0;
+test("--only replaces configured scopes and ignores unrelated files and permissions", async t => {
+  const f = fixture(t, { bootstrap: bootstrapScopes }, ["labels"]);
+  f.file("project", "invalid: [");
+  f.state.origin = "https://github.com/Example/Repository.git";
+  await f.run("--only", "labels", "--dry-run");
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.output.filter(line => line.includes("[dry-run] Sync label")).length, 13);
+  assert.deepEqual(f.writes, []);
+});
 
-// Export shell functions so the actual bootstrap script runs with a fake gh.
-// Node subprocess calls are mocked separately below, since they cannot use
-// exported Bash functions.
-const harness = `
-node() { "$ORBI_TEST_NODE" --import "$ORBI_TEST_MOCK" "$@"; }
-gh() {
-  printf '%s\\t' "$@" >> "$ORBI_TEST_LOG"
-  printf '\\n' >> "$ORBI_TEST_LOG"
-  if [[ "$*" == *rulesets* && "$*" == *'--input -'* ]]; then
-    cat > "$ORBI_TEST_RULESET"
-  fi
-  case "$1 $2" in
-    'repo view')
-      if [[ "$*" == *nameWithOwner* ]]; then printf 'example/repository\\n';
-      else printf 'develop\\n'; fi ;;
-    'project create') printf '1\\n' ;;
-    'project view') printf 'project-id\\n' ;;
-    'project list')
-      if [[ "$ORBI_TEST_MODE" == existing ]]; then printf '4\\n'; fi ;;
-    'project field-list')
-      if [[ "$ORBI_TEST_MODE" == existing ]]; then printf 'Existing field\\n'; fi ;;
-    'api --paginate')
-      if [[ "$ORBI_TEST_MODE" == existing ]]; then
-        if [[ "$*" == *milestones* ]]; then printf '7\\n';
-        elif [[ "$*" == *rulesets* ]]; then printf '8\\n'; fi
-      fi ;;
-  esac
-  return 0
-}
-export -f node gh
-bash "$@"
-`;
+test("rejects a fork targeting upstream, mismatched hosts, missing identities and ambient overrides", async t => {
+  const f = fixture(t, {}, ["labels"]);
+  const original = { ...f.state.view };
+  for (const change of [{ url: "https://elsewhere.test/" + repo }, { url: null },
+    { nameWithOwner: "other/repository" }, { nameWithOwner: null }]) {
+    f.state.view = { ...original, ...change };
+    await assert.rejects(f.run("--dry-run"), /mismatch|Cannot verify/);
+    await assert.rejects(f.run(), /mismatch|Cannot verify/);
+  }
+  f.state.view = original;
+  f.state.origin = "https://secret@github.com/fork/repository.git";
+  await assert.rejects(f.run(), error => /origin/.test(error.message) && !error.message.includes("secret"));
+  f.state.origin = original.url;
+  process.env.GH_REPO = "other/repository";
+  await assert.rejects(f.run(), /GH_REPO/);
+  delete process.env.GH_REPO;
+  process.env.GH_HOST = "other.example";
+  await assert.rejects(f.run(), /GH_HOST/);
+  assert.deepEqual(f.writes, []);
+});
 
-for (const mode of ["apply", "dry-run", "invalid", "custom-checks", "invalid-checks", "existing"]) {
-  test(`bootstrap: ${mode} with mocked GitHub CLI`, { skip: !bashAvailable }, (t) => {
-    const directory = mkdtempSync(join(tmpdir(), "orbi bootstrap-"));
-    t.after(() => rmSync(directory, { recursive: true, force: true }));
-    const labels = join(directory, "labels.yml");
-    writeFileSync(labels, mode === "invalid" ? "labels: [{}]\n" : readFileSync(template, "utf8"));
-    const milestones = join(directory, "milestones.yml");
-    const milestoneTemplate = readFileSync(new URL("../templates/github/milestones.yml", import.meta.url), "utf8");
-    writeFileSync(milestones, milestoneTemplate.replace(/\r?\n/g, "\r\n"));
-    const project = join(directory, "project.yml");
-    const projectTemplate = readFileSync(new URL("../templates/github/project.yml", import.meta.url), "utf8")
-      .replace("{{PROJECT_NAME}}", "Example Delivery");
-    writeFileSync(project, projectTemplate.replace(/\r?\n/g, "\r\n"));
-    const log = join(directory, "gh.log");
-    const ruleset = join(directory, "ruleset.json");
-    const customChecks = ['Build "production"', "Integration tests"];
-    const mock = join(directory, "mock-gh.mjs");
-    writeFileSync(mock, `
-import childProcess from "node:child_process";
-import { appendFileSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
-childProcess.spawnSync = (command, args) => {
-  if (command !== "gh") throw new Error("Unexpected subprocess: " + command);
-  appendFileSync(process.env.ORBI_TEST_LOG, args.join("\\t") + "\\n");
-  return { status: 0, stdout: "", stderr: "" };
-};
-syncBuiltinESMExports();
-`);
-    const result = spawnSync(bash, ["-c", harness, "orbi-test", bootstrap, ...(mode === "dry-run" ? ["--dry-run"] : [])], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        ORBI_TEST_NODE: process.execPath.replaceAll("\\", "/"),
-        ORBI_TEST_MODE: mode,
-        ORBI_TEST_MOCK: pathToFileURL(mock).href,
-        ORBI_TEST_LOG: log.replaceAll("\\", "/"),
-        ORBI_TEST_RULESET: ruleset.replaceAll("\\", "/"),
-        ...(mode === "custom-checks"
-          ? { ORBI_DEV_TOOLS_REQUIRED_STATUS_CHECKS: JSON.stringify(customChecks) }
-          : mode === "invalid-checks"
-            ? { ORBI_DEV_TOOLS_REQUIRED_STATUS_CHECKS: '[""]' }
-            : { ORBI_DEV_TOOLS_REQUIRED_STATUS_CHECKS: JSON.stringify(workflowChecks) }),
-        ORBI_DEV_TOOLS_LABELS_FILE: labels.replaceAll("\\", "/"),
-        ORBI_DEV_TOOLS_MILESTONES_FILE: milestones.replaceAll("\\", "/"),
-        ORBI_DEV_TOOLS_PROJECT_FILE: project.replaceAll("\\", "/"),
-      },
-    });
-    const calls = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
-    if (mode === "invalid" || mode === "invalid-checks") {
-      assert.equal(result.status, 1, result.stderr);
-      assert.match(result.stderr, mode === "invalid" ? /labels\[0\]\.name/ : /github.requiredStatusChecks/);
-      assert.deepEqual(calls, []);
-    } else {
-      assert.equal(result.status, 0, result.stderr);
-      const labelCalls = calls.filter((line) => line.startsWith("label\tcreate\t"));
-      if (mode !== "dry-run") {
-        assert.equal(labelCalls.length, 13);
-        assert.ok(labelCalls[0].includes("status: needs-triage\t"));
-        assert.ok(labelCalls[12].includes("area: devx-ci\t"));
-        const payload = JSON.parse(readFileSync(ruleset, "utf8"));
-        const statusRule = payload.rules.find((rule) => rule.type === "required_status_checks");
-        assert.deepEqual(
-          statusRule.parameters.required_status_checks.map((check) => check.context),
-          mode === "custom-checks" ? customChecks : workflowChecks,
-        );
-        const milestoneCalls = calls.filter((line) => line.startsWith("api\t--method\t") && line.includes("/milestones"));
-        assert.equal(milestoneCalls.length, 3);
-        const milestoneDefinitions = parse(milestoneTemplate).milestones;
-        milestoneDefinitions.forEach(({ title, description }, index) => {
-          assert.ok(milestoneCalls[index].includes(`title=${title}\t`));
-          assert.ok(milestoneCalls[index].includes(`description=${description}\t`));
-          assert.ok(milestoneCalls[index].includes(mode === "existing" ? "PATCH\t" : "POST\t"));
-        });
-        assert.ok(calls.some((line) => line.startsWith("project\tlink\t")));
-        const metadata = calls.find((line) => line.startsWith("api\tgraphql\t"));
-        assert.ok(metadata.includes("title=Example Delivery\t"));
-        assert.ok(metadata.includes("shortDescription=Product and engineering delivery tracking.\t"));
-        assert.ok(metadata.includes("readme=Track outcomes, keep work small enough to review, and attach observable acceptance criteria."));
-        assert.ok(!metadata.includes("\r"));
-        const fieldCalls = calls.filter((line) => line.startsWith("project\tfield-create\t"));
-        if (mode === "existing") {
-          assert.deepEqual(fieldCalls, []);
-          assert.ok(!calls.some((line) => line.startsWith("project\tcreate\t")));
-          assert.ok(calls.some((line) => line.includes("PUT\trepos/example/repository/rulesets/8")));
-        } else {
-          assert.equal(fieldCalls.length, 3);
-          assert.ok(fieldCalls[0].includes("--name\tDelivery status\t"));
-          assert.ok(fieldCalls[0].includes("--single-select-options\tInbox,Ready,In progress,In review,Done"));
-          assert.ok(fieldCalls[1].includes("--name\tPriority\t"));
-          assert.ok(fieldCalls[2].includes("--name\tEffort\t"));
-        }
-      } else {
-        assert.deepEqual(labelCalls, []);
-        assert.equal(result.stdout.split("[dry-run] gh label create ").length - 1, 13);
-        assert.ok(calls.every((line) => !line.includes("--method\t")));
-        assert.equal(existsSync(ruleset), false);
-        const payloadStart = result.stdout.indexOf('{\n  "name":');
-        const payloadEnd = result.stdout.indexOf("\n}\n", payloadStart) + 2;
-        const payload = JSON.parse(result.stdout.slice(payloadStart, payloadEnd));
-        const statusRule = payload.rules.find((rule) => rule.type === "required_status_checks");
-        assert.deepEqual(
-          statusRule.parameters.required_status_checks.map((check) => check.context),
-          workflowChecks,
-        );
-      }
-    }
+for (const [github, expected] of [
+  [{ owner: undefined }, /github.owner/],
+  [{ repositoryName: "your-repository-name" }, /github.repositoryName/],
+  [{ host: "https://github.com" }, /github.host/],
+  [{ bootstrap: ["labels", "unknown"] }, /github.bootstrap/],
+  [{ requiredStatusChecks: [""] }, /github.requiredStatusChecks/],
+]) {
+  test("invalid bootstrap config stops before discovery " + expected, async t => {
+    const f = fixture(t, github);
+    await assert.rejects(f.run(), expected);
+    assert.deepEqual(f.calls, []);
   });
 }
+
+test("invalid inputs and unknown scopes stop before all reads and writes to GitHub", async t => {
+  const f = fixture(t, {}, ["labels", "project"]);
+  for (const scope of ["labels,", "project,project", "workflow", "all"]) {
+    await assert.rejects(f.run("--only", scope), /--only/);
+  }
+  f.file("labels", "labels: [{}]");
+  await assert.rejects(f.run("--only", "discussions,labels"), /labels\[0\].name/);
+  f.file("project", template("project").replace("{{PROJECT_NAME}}", "Delivery").replace("priority:", "unknown:"));
+  await assert.rejects(f.run("--only", "discussions,project"), /Unknown project field/);
+  await assert.rejects(f.run("--only", "discussions,milestones"), /milestones.yml/);
+  assert.deepEqual(f.calls, []);
+});
+
+test("all scopes preview and apply metadata, labels, fields, milestones, branch and ruleset", async t => {
+  const f = fixture(t, { bootstrap: bootstrapScopes }, ["labels", "project", "milestones"]);
+  await f.run("--dry-run");
+  assert.deepEqual(f.writes, []);
+  assert.ok(f.output.some(line => line.includes("required_status_checks")));
+  await f.run();
+  const write = action => f.writes.find(item => item.action === action).body;
+  assert.deepEqual(write("Create"), { ownerId: "owner-id", title: project.title });
+  assert.deepEqual(write("Link"), { projectId: project.id, repositoryId: "repo-id" });
+  assert.deepEqual(write("Update"), {
+    projectId: project.id, title: project.title,
+    shortDescription: "Product and engineering delivery tracking.",
+    readme: "Track outcomes, keep work small enough to review, and attach observable acceptance criteria.",
+  });
+  const fields = f.writes.filter(item => item.action === "Field");
+  assert.deepEqual(fields.map(item => item.body.name), ["Delivery status", "Priority", "Effort"]);
+  assert.deepEqual(fields[0].body.singleSelectOptions.map(option => option.name),
+    ["Inbox", "Ready", "In progress", "In review", "Done"]);
+  assert.deepEqual(f.writes.filter(item => item.path === "/milestones").map(item => item.body),
+    parse(template("milestones")).milestones);
+  assert.deepEqual(f.writes.find(item => item.path === "/git/refs").body,
+    { ref: "refs/heads/develop", sha: "release-sha" });
+  const rules = f.writes.find(item => item.path === "/rulesets").body.rules;
+  const checks = rules.find(rule => rule.type === "required_status_checks");
+  assert.deepEqual(checks.parameters.required_status_checks.map(check => check.context), workflowChecks);
+  assert.equal(f.writes.filter(item => item.action === "label").length, 13);
+});
+
+test("permission failures and missing branches cannot trigger unintended creation", async t => {
+  const f = fixture(t);
+  f.state.denied = "branches";
+  await assert.rejects(f.run("--only", "discussions,branches"), /403/);
+  f.state.denied = "rulesets";
+  await assert.rejects(f.run("--only", "branches,rulesets"), /403/);
+  await assert.rejects(f.run("--only", "default-branch"), /Missing branch/);
+  f.state.branches = [[]];
+  await assert.rejects(f.run("--only", "branches"), /Missing release branch/);
+  assert.deepEqual(f.writes, []);
+});
+
+test("independent branch and default changes are repeatable", async t => {
+  const f = fixture(t);
+  await f.run("--only", "branches");
+  f.state.branches.push([{ name: "develop" }]);
+  await f.run("--only", "default-branch");
+  f.state.view.defaultBranchRef.name = "develop";
+  await f.run("--only", "branches,default-branch");
+  assert.deepEqual(f.writes, [
+    { action: "POST", path: "/git/refs", body: { ref: "refs/heads/develop", sha: "release-sha" } },
+    { action: "PATCH", path: "", body: { default_branch: "develop" } },
+  ]);
+});
+
+test("permission opt-ins preserve unrelated settings", async t => {
+  const f = fixture(t);
+  await f.run("--only", "discussions");
+  await f.run("--only", "workflow-write");
+  await f.run("--only", "workflow-approvals");
+  f.state.permissions = { default_workflow_permissions: "write", can_approve_pull_request_reviews: true };
+  await f.run("--only", "workflow-write,workflow-approvals");
+  assert.deepEqual(f.writes.map(item => item.body), [
+    { has_discussions: true }, { default_workflow_permissions: "write" }, { can_approve_pull_request_reviews: true },
+  ]);
+});
+
+test("ambiguous projects and rulesets across pages and inherited rulesets stop all writes", async t => {
+  const f = fixture(t, {}, ["project"]);
+  f.state.rulesets = [[ruleset], [{ ...ruleset, id: 9 }]];
+  await assert.rejects(f.run("--only", "discussions,rulesets"), /Ambiguous ruleset/);
+  f.state.rulesets = [[{ ...ruleset, source_type: "Organization" }]];
+  await assert.rejects(f.run("--only", "discussions,rulesets"), /inherited/);
+  f.state.rulesets = [[ruleset]];
+  f.state.ruleset.conditions.ref_name.include.push("refs/heads/stable");
+  await assert.rejects(f.run("--only", "discussions,rulesets"), /different or unverifiable/);
+  f.state.projects = [connection([project], "1"), connection([{ ...project, id: "other" }])];
+  await assert.rejects(f.run("--only", "discussions,project"), /Ambiguous project/);
+  f.state.projects = [connection([{ ...project, viewerCanUpdate: false }])];
+  await assert.rejects(f.run("--only", "discussions,project"), /permission/);
+  assert.deepEqual(f.writes, []);
+});
+
+test("existing resources are reused with custom checks and existing field options preserved", async t => {
+  const custom = ['Build "production"', "Integration tests"];
+  const f = fixture(t, { requiredStatusChecks: custom }, ["project", "milestones"]);
+  f.state.rulesets = [[ruleset]];
+  f.state.projects = [connection([project])];
+  f.state.details.fields = connection(["Delivery status", "Priority", "Effort"].map(name => ({ name })));
+  f.state.details.repositories = connection([{ id: f.state.view.id }]);
+  f.state.milestones = [parse(template("milestones")).milestones.map(({ title }, i) => ({ title, number: i + 1 }))];
+  await f.run("--only", "project,rulesets,milestones");
+  assert.equal(f.writes.length, 5);
+  assert.equal(f.writes[0].path, "/rulesets/8");
+  assert.equal(f.writes[0].action, "PUT");
+  assert.deepEqual(f.writes[0].body.rules.slice(0, 2), f.state.ruleset.rules);
+  assert.deepEqual(f.writes[0].body.rules.at(-1).parameters.required_status_checks,
+    custom.map(context => ({ context })));
+  assert.equal(f.writes.filter(write => write.action === "PATCH").length, 3);
+  assert.equal(f.writes.at(-1).action, "Update");
+});
+
+test("later pages prevent duplicate fields and links on repeat runs", async t => {
+  const f = fixture(t, {}, ["project"]);
+  f.state.projects = [connection([], "1"), connection([project])];
+  f.state.details.fields = connection([{ name: "Delivery status" }], "more-fields");
+  f.state.details.repositories = connection([{ id: "another" }], "more-repos");
+  const definition = parse(template("project").replace("{{PROJECT_NAME}}", project.title));
+  f.state.nextDetails = {
+    readme: definition.readme.trimEnd(), shortDescription: definition.description,
+    fields: connection([{ name: "Priority" }, { name: "Effort" }]),
+    repositories: connection([{ id: f.state.view.id }]),
+  };
+  await f.run("--only", "project");
+  assert.deepEqual(f.writes, []);
+  f.state.details.fields.pageInfo.endCursor = null;
+  await assert.rejects(f.run("--only", "discussions,project"), /Incomplete/);
+  assert.deepEqual(f.writes, []);
+});

@@ -38,11 +38,12 @@ function copyDirectory(source, target, replacements, force) {
 
 export async function initializeGitHub(arguments_) {
   const { values } = parseOptions(arguments_, { force: { type: "boolean" } });
-  const { config, root } = loadConfig(process.cwd(), { requireRepository: true });
+  const { config, root } = loadConfig(process.cwd(), { requireRepository: true, generating: true });
   copyDirectory(
     templateDirectory,
     join(root, ".github"),
     {
+      HOST: config.github.host,
       OWNER: config.github.owner,
       INTEGRATION_BRANCH: config.branches.integration,
       RELEASE_BRANCH: config.branches.release,

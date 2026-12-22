@@ -32,28 +32,19 @@ export function readLabels(file) {
   }
 }
 
+export function labelArguments({ name, color, description }, repository) {
+  return [
+    "label", "create", name, "--repo", repository, "--color", color,
+    "--description", description, "--force",
+  ];
+}
+
 export function synchronizeLabels(
   file,
   repository,
   { dryRun = false, runCommand = run } = {},
 ) {
-  const labels = readLabels(file);
-  for (const { name, color, description } of labels) {
-    runCommand(
-      "gh",
-      [
-        "label",
-        "create",
-        name,
-        "--repo",
-        repository,
-        "--color",
-        color,
-        "--description",
-        description,
-        "--force",
-      ],
-      { dryRun },
-    );
+  for (const label of readLabels(file)) {
+    runCommand("gh", labelArguments(label, repository), { dryRun });
   }
 }

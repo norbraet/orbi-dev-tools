@@ -29,6 +29,8 @@ export const defaultConfig = Object.freeze({
     requireIssueBranchPrefix: true,
   },
   github: {
+    host: "github.com",
+    bootstrap: ["labels"],
     labelsFile: ".github/labels.yml",
     milestonesFile: ".github/milestones.yml",
     projectFile: ".github/project.yml",
@@ -73,7 +75,7 @@ export function loadConfig(startDirectory = process.cwd(), options = {}) {
     if (parent === directory) {
       if (options.requireRepository) {
         throw new Error(
-          `Create ${resolve(start, ".orbi-dev-tools.json")} with github.owner and github.repositoryName before generation.`,
+          `Create ${resolve(start, ".orbi-dev-tools.json")} with github.owner and github.repositoryName before running this command.`,
         );
       }
       return { root: start, config: defaultConfig };
