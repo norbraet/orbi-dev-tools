@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createPullRequest } from "../src/create-pr.mjs";
@@ -10,7 +10,7 @@ import { promoteRelease } from "../src/promote-release.mjs";
 import { forbidProtectedBranch } from "../src/forbid-protected-branch.mjs";
 
 function project(t, options = {}) {
-  const directory = mkdtempSync(join(tmpdir(), "orbi commands-"));
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "orbi commands-")));
   const previousDirectory = process.cwd();
   const config = {
     branches: { integration: "integration", release: "release", protected: ["release", "integration"] },

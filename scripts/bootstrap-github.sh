@@ -172,11 +172,12 @@ else
   printf 'Repository ruleset created: %s\n' "$ruleset_name"
 fi
 
-label_options=()
+# Bash 3.2 treats empty arrays as unbound under set -u.
+label_args=("$labels_file" "$repository")
 if [[ "$is_dry_run" == true ]]; then
-  label_options+=(--dry-run)
+  label_args+=(--dry-run)
 fi
-node "$labels_script" "$labels_file" "$repository" "${label_options[@]}"
+node "$labels_script" "${label_args[@]}"
 
 milestone_title=''
 previous_milestone_title=''
