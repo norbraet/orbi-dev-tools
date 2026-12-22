@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseOptions } from "./arguments.mjs";
 import { loadConfig } from "./config.mjs";
 
 const packageDirectory = dirname(fileURLToPath(import.meta.url));
@@ -26,7 +27,7 @@ function copyDirectory(source, target, replacements, force) {
     }
     const content = Object.entries(replacements).reduce(
       (result, [placeholder, value]) =>
-        result.replaceAll(`{{${placeholder}}}`, value),
+        result.replaceAll(`{{${placeholder}}}`, () => value),
       readFileSync(sourcePath, "utf8"),
     );
     mkdirSync(dirname(targetPath), { recursive: true });
@@ -36,22 +37,18 @@ function copyDirectory(source, target, replacements, force) {
 }
 
 export async function initializeGitHub(arguments_) {
-  const { config, root } = loadConfig();
-  const owner = config.github.owner;
-  if (!owner)
-    throw new Error(
-      "Set github.owner in .orbi-dev-tools.json before running init-github.",
-    );
+  const { values } = parseOptions(arguments_, { force: { type: "boolean" } });
+  const { config, root } = loadConfig(process.cwd(), { requireRepository: true });
   copyDirectory(
     templateDirectory,
     join(root, ".github"),
     {
-      OWNER: owner,
+      OWNER: config.github.owner,
       INTEGRATION_BRANCH: config.branches.integration,
       RELEASE_BRANCH: config.branches.release,
       PROJECT_NAME: config.github.projectName ?? "Project Delivery",
-      REPOSITORY: config.github.repositoryName ?? "repository-name",
+      REPOSITORY: config.github.repositoryName,
     },
-    arguments_.includes("--force"),
+    values.force,
   );
 }

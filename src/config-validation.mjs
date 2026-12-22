@@ -1,0 +1,116 @@
+import { win32 } from "node:path";
+
+function invalid(field, expected) {
+  throw new Error(`Invalid ${field}: ${expected}.`);
+}
+
+function text(field, value) {
+  if (
+    typeof value !== "string" || !value || value.trim() !== value ||
+    /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value)
+  ) {
+    invalid(field, "use a nonempty single line without surrounding whitespace");
+  }
+}
+
+function list(field, values, validate = text) {
+  if (!Array.isArray(values)) invalid(field, "use an array of strings");
+  const seen = new Set();
+  for (const [index, value] of values.entries()) {
+    const item = `${field}[${index}]`;
+    validate(item, value);
+    if (seen.has(value)) invalid(item, "remove the duplicate entry");
+    seen.add(value);
+  }
+}
+
+export function validateRequiredStatusChecks(values) {
+  list("github.requiredStatusChecks", values);
+}
+
+// Check branch shorthand locally, including for commands that do not need Git.
+// Double quotes would also break the generated workflow and ruleset strings.
+export function validateBranch(field, value) {
+  text(field, value);
+  if (
+    value === "@" || value === "HEAD" || value.startsWith("-") ||
+    value.endsWith(".") || value.includes("..") || value.includes("@{") ||
+    /[ "~^:?*\\]/.test(value) || value.includes("[") ||
+    value.split("/").some(part => !part || part.startsWith(".") || part.endsWith(".lock"))
+  ) {
+    invalid(field, "use a branch name such as main or release/stable");
+  }
+}
+
+function filePath(field, value) {
+  text(field, value);
+  const parts = value.split(/[\\/]/);
+  if (win32.parse(value).root || parts.includes("..") || ["", "."].includes(parts.at(-1))) {
+    invalid(field, "use a project-relative file path without '..'");
+  }
+}
+
+export function validateFields(field, value, defaults) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    invalid(field || "configuration", "use a JSON object");
+  }
+  for (const key of Object.keys(value)) {
+    if (!Object.hasOwn(defaults, key)) {
+      const location = field ? `${field}.${key}` : key;
+      invalid(location, `unknown setting, choose from ${Object.keys(defaults).join(", ")}`);
+    }
+  }
+}
+
+function validateBranches({ integration, release, protected: protectedBranches }) {
+  validateBranch("branches.integration", integration);
+  validateBranch("branches.release", release);
+  if (integration === release || integration.startsWith(`${release}/`) || release.startsWith(`${integration}/`)) {
+    invalid("branches.integration", "choose distinct, non-overlapping names for branches.integration and branches.release");
+  }
+  list("branches.protected", protectedBranches, validateBranch);
+}
+
+export function validateConfig({ branches, commits, pullRequests, github }, { requireRepository = false } = {}) {
+  validateBranches(branches);
+  list("commits.allowedTypes", commits.allowedTypes, (field, value) => {
+    text(field, value);
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/.test(value)) {
+      invalid(field, "use a commit type such as feat or build-tools");
+    }
+  });
+  if (!commits.allowedTypes.length) invalid("commits.allowedTypes", "include at least one commit type");
+
+  filePath("pullRequests.template", pullRequests.template);
+  if (typeof pullRequests.requireIssueBranchPrefix !== "boolean") {
+    invalid("pullRequests.requireIssueBranchPrefix", "use true or false");
+  }
+  for (const key of ["labelsFile", "milestonesFile", "projectFile"]) {
+    filePath(`github.${key}`, github[key]);
+  }
+  validateRequiredStatusChecks(github.requiredStatusChecks);
+
+  const { owner, repositoryName, projectName } = github;
+  if (requireRepository || owner !== undefined) {
+    if (typeof owner !== "string" || !/^[a-z0-9][a-z0-9_-]*$/i.test(owner) ||
+        owner.toLowerCase() === "your-github-user-or-organization") {
+      invalid("github.owner", "set your GitHub user or organization login without @");
+    }
+  }
+  if (requireRepository || repositoryName !== undefined) {
+    if (typeof repositoryName !== "string" || !/^[a-z0-9_.-]+$/i.test(repositoryName) ||
+        [".", "..", "your-repository-name", "repository-name"].includes(repositoryName.toLowerCase())) {
+      invalid("github.repositoryName", "set the repository name without the owner or URL");
+    }
+  }
+  if (projectName !== undefined) {
+    text("github.projectName", projectName);
+    if (projectName === "Your Project Delivery") {
+      invalid("github.projectName", "replace the example project title or omit the setting");
+    }
+    // The current project template inserts the title as a plain scalar.
+    if (requireRepository && /:(?:\s|$)|(?:^|\s)#/.test(projectName)) {
+      invalid("github.projectName", "use a plain title without a mapping separator or YAML comment");
+    }
+  }
+}

@@ -1,7 +1,9 @@
+import { parsePullRequestOptions } from "./arguments.mjs";
 import { loadConfig } from "./config.mjs";
 import { run } from "./command.mjs";
 
 export async function promoteRelease(arguments_) {
+  const { forwarded } = parsePullRequestOptions(arguments_, { promotion: true });
   const { config, root } = loadConfig();
   const { integration, release } = config.branches;
   run("git", ["fetch", "origin", release, integration, "--quiet"], {
@@ -29,7 +31,7 @@ export async function promoteRelease(arguments_) {
       `chore: promote ${integration} to ${release}`,
       "--body",
       `Promotes ${integration} to ${release}. Merging this pull request triggers release-please.`,
-      ...arguments_,
+      ...forwarded,
     ],
     { cwd: root },
   );

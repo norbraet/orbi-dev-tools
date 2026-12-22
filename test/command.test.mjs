@@ -30,6 +30,7 @@ test("reports executable launch failures", () => {
     () => run(missingCommand, []),
     (error) =>
       error.message.startsWith(`Cannot run ${missingCommand}: `) &&
-      error.message.includes("ENOENT"),
+      error.message.includes("ENOENT") &&
+      error.message.includes("PATH"),
   );
 });

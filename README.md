@@ -35,16 +35,25 @@ package contents and runtime dependencies without publishing anything.
 
 ## Set up a consuming repository
 
-Use Node.js 22 or newer. GitHub commands also need Git and an authenticated
-GitHub CLI: run `gh auth login` and `gh auth status`. Bootstrap needs permission
-to manage repository settings, labels, milestones, and the owner's Projects.
-Registry credentials and GitHub credentials are separate and stay outside
-`.orbi-dev-tools.json`.
+All commands need Node.js 22 or newer and the installed toolkit.
 
-The shell examples use Bash. On Windows, use Git Bash and ensure `node`, `git`,
-and `gh` are available in that shell. Install mise and Lefthook if you want the
-provided task and hook integrations; they are external tools, not npm runtime
-dependencies of this package.
+| Command | Additional prerequisites |
+| --- | --- |
+| `validate-commit-message` | One readable message file or `--message "fix: describe the change"`. Works offline. |
+| `forbid-protected-branch` | Git and a local checkout. The optional `--operation` names the operation in the error message. |
+| `init-github` | A writable project directory and configured GitHub owner and repository. Generation works offline. |
+| `create-pr` | Git, a checked-out branch, a local base ref, a PR template and authenticated GitHub CLI (`gh`) with PR access. |
+| `promote-release` | Git, fetch access to both configured branches on `origin` and authenticated `gh` with PR access. |
+| `bootstrap-github` | Bash, Git, `sed`, `head`, `dirname`, the configured YAML files and authenticated `gh`. Preview reads GitHub. Applying changes requires access to settings, rulesets, branches, labels, milestones and the owner's Projects. |
+
+Run `gh auth login` and verify the account with `gh auth status`. Before
+bootstrap, check the target with `gh repo view --json nameWithOwner`. Bootstrap
+uses the repository resolved by `gh`. The owner and repository in the config
+are used for generation. Keep GitHub and registry credentials outside the file.
+
+On Windows, run the Bash examples and bootstrap in Git Bash. Check that
+`node`, `bash`, `git`, `gh` and the Unix utilities above are on that shell's
+PATH. Install mise and Lefthook separately if using their tasks and hooks.
 
 1. Install the package, then copy
    `node_modules/@norbraet/orbi-dev-tools/templates/orbi-dev-tools.json` to
@@ -70,14 +79,57 @@ The generated CI assumes the consuming project defines `mise run setup` and
 `pnpm install --frozen-lockfile`; check should run the application's actual
 checks, such as `pnpm test`. The supplied task snippet only adds toolkit tasks.
 For npm projects, replace `pnpm exec orbi-dev-tools` with
-`npm exec -- orbi-dev-tools`; for Yarn use `yarn orbi-dev-tools`. Adapt dependency
-installation and application check tasks to the same package manager.
+`npm exec -- orbi-dev-tools`. For Yarn use `yarn orbi-dev-tools`. Make the same
+substitution in Lefthook, mise tasks and the generated PR-title workflow.
+Use your project's package manager for dependency installation and checks.
 
 The default integration branch is `develop`, release branch is `main`, and
 protected branches are `main`, `master`, and `develop`. If you change branch
 names, update `branches.protected` explicitly as well. Configuration is loaded
 from the nearest `.orbi-dev-tools.json` in the current directory or its parents;
 missing settings use defaults and explicitly configured arrays replace defaults.
+
+## Configuration reference
+
+The nearest file supplies all overrides, including when invoked from a
+subdirectory. Its directory is the project root. With no file, commands use
+defaults in the current directory except `init-github`, which requires the
+repository identity. Use JSON objects for the root and each section. Unknown
+keys, explicit `null`, blank strings and duplicate list entries are rejected.
+
+| Field | Default | Accepted values |
+| --- | --- | --- |
+| `branches.integration` | `develop` | Branch name such as `next`. Neither branch can be the other or a slash prefix of the other. |
+| `branches.release` | `main` | Branch name such as `release/stable` |
+| `branches.protected` | `["main", "master", "develop"]` | Array of branch names. An empty array disables the local guard. |
+| `commits.allowedTypes` | `feat`, `fix`, `deps`, `docs`, `refactor`, `perf`, `test`, `chore`, `build`, `ci`, `style`, `revert` | Nonempty array of tokens starting with an ASCII letter or digit, followed by letters, digits, dots, underscores, plus signs or hyphens |
+| `pullRequests.template` | `.github/PULL_REQUEST_TEMPLATE.md` | Relative file path |
+| `pullRequests.requireIssueBranchPrefix` | `true` | Boolean |
+| `github.owner` | Unset | Login without `@`, required for generation |
+| `github.repositoryName` | Unset | Repository name without an owner or URL, required for generation |
+| `github.projectName` | `Project Delivery` during generation | Single-line plain YAML title. Avoid a colon followed by whitespace or a trailing colon, and avoid YAML comments. |
+| `github.labelsFile` | `.github/labels.yml` | Relative file path |
+| `github.milestonesFile` | `.github/milestones.yml` | Relative file path |
+| `github.projectFile` | `.github/project.yml` | Relative file path |
+| `github.requiredStatusChecks` | `["Quality checks", "conventional-title"]` | Array of check names. An empty array disables required checks. |
+
+Replace the example identity and project title in the supplied template.
+Omit optional fields to inherit defaults. Use paths relative to the project
+root without `..` components. Branch names must work as Git branch names
+and in the generated quoted workflow strings.
+
+### Diagnosing failures
+
+- A configuration error identifies the file and field, including the index
+  for an invalid list item. Fix that file before retrying.
+- For an unknown option or missing value, check `orbi-dev-tools <command> --help`.
+  Only `bootstrap-github` implements a toolkit preview. `init-github --dry-run`
+  fails before writing files.
+- For `Cannot run` or `ENOENT`, check the working directory, installed commands
+  and PATH in the same shell or hook. For a nonzero Git or GitHub CLI exit,
+  check `git status`, the remote and `gh auth status` as applicable.
+- If an error persists with valid inputs and working prerequisites, report
+  the toolkit and Node versions, platform, command and redacted error message.
 
 ## Create your first pull request
 
@@ -101,8 +153,12 @@ must use `type/<issue-number>-<description>`. The CLI uses the latest valid
 Conventional Commit title (or a title derived from the branch), inserts the
 branch issue link and commit list into the PR template, and targets integration.
 Keep the local base branch current because the commit list uses `<base>..HEAD`.
-Use `--base <branch>` to choose another base; remaining options are forwarded
-to `gh pr create`.
+Use `--base <branch>` or `-B <branch>` to choose another base. The CLI
+validates options before running Git. Both PR commands forward supported
+[`gh pr create` options](https://cli.github.com/manual/gh_pr_create), including
+`--draft`, `--reviewer`, `--label` and `--assignee`. Repeat list options to add
+multiple values. Promotion fixes the base and head to the configured branches.
+The GitHub CLI's `--dry-run` on PR commands can still push changes.
 
 Use `mise run pr:create` for the equivalent task, or
 `mise run release:promote` to open the integration-to-release promotion PR.

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { validateConfig, validateFields } from "./config-validation.mjs";
 
 export const defaultConfig = Object.freeze({
   branches: {
@@ -38,37 +39,45 @@ export const defaultConfig = Object.freeze({
   },
 });
 
-function mergeConfig(defaults, override) {
-  return {
-    ...defaults,
-    ...override,
-    branches: { ...defaults.branches, ...override.branches },
-    commits: { ...defaults.commits, ...override.commits },
-    pullRequests: { ...defaults.pullRequests, ...override.pullRequests },
-    github: { ...defaults.github, ...override.github },
-  };
+export function resolveConfig(override, options) {
+  validateFields("", override, defaultConfig);
+  const config = {};
+  for (const [section, defaults] of Object.entries(defaultConfig)) {
+    const settings = Object.hasOwn(override, section) ? override[section] : {};
+    validateFields(section, settings, defaults);
+    config[section] = { ...defaults, ...settings };
+  }
+  validateConfig(config, options);
+  return config;
 }
 
-export function loadConfig(startDirectory = process.cwd()) {
-  let directory = resolve(startDirectory);
+export function loadConfig(startDirectory = process.cwd(), options = {}) {
+  const start = resolve(startDirectory);
+  let directory = start;
   while (true) {
     const file = resolve(directory, ".orbi-dev-tools.json");
     if (existsSync(file)) {
+      let override;
       try {
-        return {
-          root: directory,
-          config: mergeConfig(
-            defaultConfig,
-            JSON.parse(readFileSync(file, "utf8")),
-          ),
-        };
+        override = JSON.parse(readFileSync(file, "utf8"));
       } catch (error) {
         throw new Error(`Cannot read ${file}: ${error.message}`, { cause: error });
       }
+      try {
+        return { root: directory, config: resolveConfig(override, options) };
+      } catch (error) {
+        throw new Error(`${file}: ${error.message}`, { cause: error });
+      }
     }
     const parent = dirname(directory);
-    if (parent === directory)
-      return { root: resolve(startDirectory), config: defaultConfig };
+    if (parent === directory) {
+      if (options.requireRepository) {
+        throw new Error(
+          `Create ${resolve(start, ".orbi-dev-tools.json")} with github.owner and github.repositoryName before generation.`,
+        );
+      }
+      return { root: start, config: defaultConfig };
+    }
     directory = parent;
   }
 }

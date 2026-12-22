@@ -1,9 +1,11 @@
+import { parseOptions } from "./arguments.mjs";
 import { loadConfig } from "./config.mjs";
-import { optionValue, run } from "./command.mjs";
+import { run } from "./command.mjs";
 
 export async function forbidProtectedBranch(arguments_) {
+  const { values } = parseOptions(arguments_, { operation: { type: "string" } });
+  const operation = values.operation ?? "change";
   const { config, root } = loadConfig();
-  const operation = optionValue(arguments_, "--operation") ?? "change";
   const branch = run("git", ["branch", "--show-current"], {
     cwd: root,
     capture: true,

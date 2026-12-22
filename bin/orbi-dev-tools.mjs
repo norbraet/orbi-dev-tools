@@ -35,10 +35,12 @@ const [command, ...arguments_] = process.argv.slice(2);
 if (!command || command === "--help" || command === "-h") {
   printUsage();
   process.exitCode = command ? 0 : 2;
-} else if (!(command in commands)) {
+} else if (!Object.hasOwn(commands, command)) {
   console.error(`Unknown command: ${command}`);
   printUsage();
   process.exitCode = 2;
+} else if (arguments_.length === 1 && ["--help", "-h"].includes(arguments_[0])) {
+  printUsage();
 } else {
   try {
     await commands[command](arguments_);

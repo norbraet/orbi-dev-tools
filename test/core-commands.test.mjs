@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { bootstrapGitHub } from "../src/bootstrap-github.mjs";
 import { createPullRequest } from "../src/create-pr.mjs";
 import { promoteRelease } from "../src/promote-release.mjs";
 import { forbidProtectedBranch } from "../src/forbid-protected-branch.mjs";
@@ -157,4 +158,42 @@ test("blocks configured protected branches with the requested operation", async 
 test("allows feature branches", async (t) => {
   project(t);
   await forbidProtectedBranch(["--operation", "commit"]);
+});
+
+test("invalid options fail before Git, Bash or GitHub commands", async (t) => {
+  const { calls } = project(t);
+  for (const [command, args, expected] of [
+    [forbidProtectedBranch, ["--operation"], /--operation/],
+    [forbidProtectedBranch, ["--operation", "--push"], /--operation/],
+    [forbidProtectedBranch, ["--op", "push"], /--op/],
+    [bootstrapGitHub, ["--dryrun"], /--dryrun/],
+    [createPullRequest, ["--base"], /--base/],
+    [createPullRequest, ["--base", "--draft"], /--base/],
+    [createPullRequest, ["--base", "  "], /--base/],
+    [createPullRequest, ["--base=invalid..ref"], /--base/],
+    [createPullRequest, ["--base", "main", "-B", "next"], /--base/],
+    [createPullRequest, ["--reviewer"], /--reviewer/],
+    [promoteRelease, ["--draf"], /--draf/],
+    [promoteRelease, ["--base", "other"], /--base/],
+  ]) {
+    await assert.rejects(command(args), expected);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("invalid settings stop external commands before any subprocess", async (t) => {
+  const { calls } = project(t, { config: { github: { requiredStatusChecks: [false] } } });
+  for (const command of [forbidProtectedBranch, bootstrapGitHub, createPullRequest, promoteRelease]) {
+    await assert.rejects(command([]), /github.requiredStatusChecks/);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("preserves repeatable gh flags, aliases and values around an inline base", async (t) => {
+  const { calls } = project(t);
+  await createPullRequest(["-r", "dev", "--base=next", "--label", "area: cli", "--label=bug", "-d"]);
+  const gh = calls.find(call => call.command === "gh");
+  assert.ok(calls.some(call => call.args.includes("next..HEAD")));
+  assert.deepEqual(gh.args.slice(2, 4), ["--base", "next"]);
+  assert.deepEqual(gh.args.slice(8), ["-r", "dev", "--label", "area: cli", "--label=bug", "-d"]);
 });
