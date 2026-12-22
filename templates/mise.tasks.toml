@@ -2,7 +2,7 @@
 # own tool versions and application-specific tasks under local ownership.
 
 [tasks."github:bootstrap"]
-description = "Synchronize configured GitHub labels, milestones, project, and ruleset"
+description = "Synchronize selected GitHub resources (labels by default)"
 run = "pnpm exec orbi-dev-tools bootstrap-github"
 
 [tasks."pr:create"]
