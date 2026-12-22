@@ -1,15 +1,18 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parsePullRequestOptions } from "./arguments.mjs";
 import { loadConfig } from "./config.mjs";
 import {
   branchContainsIssue,
   conventionalCommitHeaderIsValid,
 } from "./conventional-commits.mjs";
-import { optionValue, run } from "./command.mjs";
+import { run } from "./command.mjs";
 
 export async function createPullRequest(arguments_) {
+  const { base: requestedBase, forwarded } = parsePullRequestOptions(arguments_);
   const { config, root } = loadConfig();
+  const base = requestedBase ?? config.branches.integration;
   const branch = run("git", ["branch", "--show-current"], {
     cwd: root,
     capture: true,
@@ -39,7 +42,6 @@ export async function createPullRequest(arguments_) {
       `Branch ${branch} must use type/<issue-number>-<description> format.`,
     );
   }
-  const base = optionValue(arguments_, "--base") ?? config.branches.integration;
   const templateFile = join(root, config.pullRequests.template);
   if (!existsSync(templateFile))
     throw new Error(`Pull request template not found: ${templateFile}`);
@@ -59,10 +61,6 @@ export async function createPullRequest(arguments_) {
   const bodyFile = join(temporaryDirectory, "body.md");
   try {
     writeFileSync(bodyFile, body);
-    const forwarded = arguments_.filter(
-      (value, index) =>
-        value !== "--base" && arguments_[index - 1] !== "--base",
-    );
     run(
       "gh",
       [

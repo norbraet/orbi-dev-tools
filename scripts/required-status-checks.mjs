@@ -1,19 +1,14 @@
 import { defaultConfig } from "../src/config.mjs";
+import { validateRequiredStatusChecks } from "../src/config-validation.mjs";
 
 try {
   const checks =
     process.env.ORBI_DEV_TOOLS_REQUIRED_STATUS_CHECKS === undefined
       ? defaultConfig.github.requiredStatusChecks
       : JSON.parse(process.env.ORBI_DEV_TOOLS_REQUIRED_STATUS_CHECKS);
-  if (
-    !Array.isArray(checks) ||
-    checks.some((check) => typeof check !== "string" || !check.trim()) ||
-    new Set(checks).size !== checks.length
-  ) {
-    throw new Error("Expected an array of unique, nonempty check names.");
-  }
+  validateRequiredStatusChecks(checks);
   console.log(JSON.stringify(checks.map((context) => ({ context }))));
 } catch (error) {
-  console.error(`Invalid github.requiredStatusChecks: ${error.message}`);
+  console.error(error instanceof SyntaxError ? `Invalid github.requiredStatusChecks: ${error.message}` : error.message);
   process.exitCode = 1;
 }
