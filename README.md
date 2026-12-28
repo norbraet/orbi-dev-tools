@@ -3,6 +3,10 @@
 Public, versioned repository automation for Orbi projects. It replaces copied
 project-management scripts with a small npm-compatible command-line tool.
 
+Read the [product vision and working agreements](docs/architecture/overview.md)
+for the five areas of Orbi, who owns each decision, and how work moves from
+an idea to a verified release.
+
 ## Install in a project
 
 The package is configured for public distribution on npmjs.com. After the first
