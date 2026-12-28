@@ -30,10 +30,10 @@ export function readLabels(file) {
   });
 }
 
-export function labelArguments({ name, color, description }, repository) {
+export function labelArguments({ name, color, description }, repository, { force = true } = {}) {
   return [
     "label", "create", name, "--repo", repository, "--color", color,
-    "--description", description, "--force",
+    "--description", description, ...(force ? ["--force"] : []),
   ];
 }
 

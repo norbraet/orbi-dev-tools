@@ -53,36 +53,77 @@ function preserveRules(current, payload) {
 function prepareRuleset(client, config, add) {
   const payload = rulesetPayload(config.branches, config.github.requiredStatusChecks);
   const matches = client.list("rulesets?per_page=100").filter(rule => rule.name === payload.name);
-  if (matches.length > 1) throw new Error(`Ambiguous ruleset: ${payload.name}.`);
+  if (matches.length > 1) return add("rulesets", "conflict", payload.name, { reason: "Ambiguous ruleset" });
   const existing = matches[0];
   if (existing && (
     existing.source_type !== "Repository" || existing.target !== "branch" ||
     existing.source?.toLowerCase() !== client.repo.toLowerCase() || !Number.isInteger(existing.id)
   )) {
-    throw new Error(`Cannot update inherited or unrelated ruleset: ${payload.name}.`);
+    return add("rulesets", "conflict", payload.name, { reason: "Cannot update inherited or unrelated ruleset" });
   }
-  const method = existing ? "PUT" : "POST";
   const path = existing ? `/rulesets/${existing.id}` : "/rulesets";
-  if (existing) preserveRules(client.api(`repos/${client.repo}${path}`), payload);
-  add(`${method} ${path} ${JSON.stringify(payload, null, 2)}`, () => client.write(method, path, payload));
+  const current = existing && client.api(`repos/${client.repo}${path}`);
+  if (existing) {
+    preserveRules(current, payload);
+    // Keep source restrictions for checks that are still required.
+    const previous = current.rules.find(rule => rule.type === "required_status_checks")?.parameters;
+    const required = payload.rules.find(rule => rule.type === "required_status_checks");
+    const checks = previous?.required_status_checks ?? [];
+    if (required && previous) {
+      const desired = required.parameters.required_status_checks;
+      required.parameters = {
+        ...previous,
+        ...required.parameters,
+        required_status_checks: desired.flatMap(check => {
+          const retained = checks.filter(old => old.context === check.context);
+          return retained.length ? retained : [check];
+        }),
+      };
+    }
+    const checksMatch = required
+      ? previous?.strict_required_status_checks_policy &&
+        checks.every(check => config.github.requiredStatusChecks.includes(check.context)) &&
+        config.github.requiredStatusChecks.every(name => checks.some(check => check.context === name))
+      : !previous;
+    if (current.enforcement === payload.enforcement && checksMatch &&
+        current.rules.length === payload.rules.length) {
+      add("rulesets", "skip", payload.name, { state: existing.id });
+      return;
+    }
+  }
+  add("rulesets", existing ? "update" : "create", payload.name, {
+    state: [path, current, payload],
+    reason: JSON.stringify(payload, null, 2),
+    apply: () => client.write(existing ? "PUT" : "POST", path, payload),
+  });
 }
 
 function prepareBranches(client, { integration, release }, scopes, add) {
-  // A failed request (including a masked permission error) is never evidence
-  // that a branch is missing. Only create after a successful full listing.
   const branches = client.list("branches?per_page=100");
+  const dependsOn = [];
   if (!branches.some(branch => branch.name === integration)) {
     if (!scopes.has("branches")) {
       throw new Error(`Missing branch ${integration}. Select branches to create it first.`);
     }
     const sha = branches.find(branch => branch.name === release)?.commit?.sha;
     if (!sha) throw new Error(`Missing release branch or commit: ${release}.`);
-    add(`Create ${integration} from ${release} (${sha})`, () =>
-      client.write("POST", "/git/refs", { ref: `refs/heads/${integration}`, sha }));
+    dependsOn.push(add("branches", "create", integration, {
+      reason: `From ${release} (${sha})`,
+      apply: () => client.write("POST", "/git/refs", { ref: `refs/heads/${integration}`, sha }),
+    }));
+  } else if (scopes.has("branches")) {
+    add("branches", "skip", integration);
   }
-  if (scopes.has("default-branch") && client.view.defaultBranchRef?.name !== integration) {
-    add(`Set default branch to ${integration}`, () =>
-      client.write("PATCH", "", { default_branch: integration }));
+  if (scopes.has("default-branch")) {
+    if (client.view.defaultBranchRef.name === integration) {
+      add("default-branch", "skip", integration);
+    } else {
+      add("default-branch", "update", integration, {
+        reason: "Replace " + client.view.defaultBranchRef.name,
+        dependsOn,
+        apply: () => client.write("PATCH", "", { default_branch: integration }),
+      });
+    }
   }
 }
 
@@ -93,21 +134,28 @@ function prepareWorkflowPermissions(client, scopes, add) {
       typeof current.can_approve_pull_request_reviews !== "boolean") {
     throw new Error("Cannot verify current GitHub Actions permissions.");
   }
-  const changes = {};
-  if (scopes.has("workflow-write") && current.default_workflow_permissions !== "write") {
-    changes.default_workflow_permissions = "write";
-  }
-  if (scopes.has("workflow-approvals") && !current.can_approve_pull_request_reviews) {
-    changes.can_approve_pull_request_reviews = true;
-  }
-  if (Object.keys(changes).length) {
-    add(`Change Actions permissions: ${JSON.stringify(changes)}`, () => client.write("PUT", path, changes));
+  for (const [scope, key, value] of [
+    ["workflow-write", "default_workflow_permissions", "write"],
+    ["workflow-approvals", "can_approve_pull_request_reviews", true],
+  ]) {
+    if (!scopes.has(scope)) continue;
+    if (current[key] === value) {
+      add(scope, "skip", key);
+    } else {
+      add(scope, "update", key, {
+        reason: `${current[key]} to ${value}`,
+        apply: () => client.write("PUT", path, { [key]: value }),
+      });
+    }
   }
 }
 
 export function preparePolicies(client, config, scopes, add) {
-  if (scopes.has("discussions") && !client.view.hasDiscussionsEnabled) {
-    add("Enable Discussions", () => client.write("PATCH", "", { has_discussions: true }));
+  if (scopes.has("discussions")) {
+    if (client.view.hasDiscussionsEnabled) add("discussions", "skip", "Discussions enabled");
+    else add("discussions", "update", "Enable Discussions", {
+      apply: () => client.write("PATCH", "", { has_discussions: true }),
+    });
   }
   if (scopes.has("branches") || scopes.has("default-branch")) {
     prepareBranches(client, config.branches, scopes, add);

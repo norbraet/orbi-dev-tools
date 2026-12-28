@@ -13,7 +13,7 @@ export function renderProject(template, title) {
   return document.toString({ lineWidth: 0 });
 }
 
-export function readProject(file) {
+export function readProject(file, { includeManual = false } = {}) {
   return readDefinition(file, "project", document => {
     checkMapping(document, "", ["title", "description", "readme", "fields", "views", "workflows"]);
     const title = requiredText(document.title, "title");
@@ -39,6 +39,8 @@ export function readProject(file) {
       if (!Array.isArray(document[key])) throw new Error(`${key} must be an array.`);
       document[key].forEach((item, index) => requiredText(item, `${key}[${index}]`));
     }
-    return { title, description, readme, fields };
+    const project = { title, description, readme, fields };
+    if (includeManual) project.manual = [...(document.views ?? []), ...(document.workflows ?? [])];
+    return project;
   });
 }

@@ -47,11 +47,11 @@ function findProject(client, title) {
   for (const nodes of projects) {
     if (nodes.some(item => !item?.id)) throw new Error("Missing GitHub Project ID.");
     matches.push(...nodes.filter(item => item.title === title));
-    if (matches.length > 1) throw new Error(`Ambiguous project title: ${title}.`);
+    if (matches.length > 1) return { conflict: "Ambiguous project title: " + title };
   }
   const project = matches[0];
-  if (project?.closed) throw new Error(`Project is closed: ${title}.`);
-  if (project && !project.viewerCanUpdate) throw new Error(`No permission to update project: ${title}.`);
+  if (project?.closed) return { conflict: "Project is closed: " + title };
+  if (project && !project.viewerCanUpdate) return { conflict: "No permission to update project: " + title };
   return { ownerId, project };
 }
 
@@ -104,41 +104,66 @@ function projectDetails(client, id) {
 
 export function prepareProject(client, definition, add) {
   const { title, description, readme, fields } = definition;
-  const { ownerId, project } = findProject(client, title);
+  const { ownerId, project, conflict } = findProject(client, title);
+  if (conflict) return add("project", "conflict", title, { reason: conflict });
   const repositoryId = client.view.id;
   let projectId = project?.id;
   const { fields: existing, linked, metadata } = projectDetails(client, projectId);
 
+  const dependsOn = [];
   if (!project) {
-    add(`Create project ${title}`, () => {
-      const result = client.graphql(`mutation Create($input: CreateProjectV2Input!) {
-        createProjectV2(input: $input) { projectV2 { id } }
-      }`, { input: { ownerId, title } });
-      projectId = result.createProjectV2?.projectV2?.id;
-      if (!projectId) throw new Error("GitHub did not return the new project ID.");
+    const id = add("project", "create", title, {
+      state: ownerId,
+      apply() {
+        const result = client.graphql(`mutation Create($input: CreateProjectV2Input!) {
+          createProjectV2(input: $input) { projectV2 { id } }
+        }`, { input: { ownerId, title } });
+        projectId = result.createProjectV2?.projectV2?.id;
+        if (!projectId) throw new Error("GitHub did not return the new project ID.");
+      },
+    });
+    dependsOn.push(id);
+  } else {
+    add("project", "skip", title, { state: [ownerId, projectId] });
+  }
+  const changed = metadata?.readme !== readme || metadata?.shortDescription !== description;
+  if (changed) {
+    add("project", "update", "Metadata for " + title, {
+      state: [metadata?.readme, metadata?.shortDescription],
+      dependsOn,
+      apply: () => client.graphql(`mutation Update($input: UpdateProjectV2Input!) {
+        updateProjectV2(input: $input) { projectV2 { id } }
+      }`, { input: { projectId, title, readme, shortDescription: description } }),
+    });
+  } else {
+    add("project", "skip", "Metadata for " + title);
+  }
+  const link = "Repository link to " + client.repo;
+  if (linked) {
+    add("project", "skip", link);
+  } else {
+    add("project", "create", link, {
+      dependsOn,
+      apply: () => client.graphql(`mutation Link($input: LinkProjectV2ToRepositoryInput!) {
+        linkProjectV2ToRepository(input: $input) { repository { id } }
+      }`, { input: { projectId, repositoryId } }),
     });
   }
-  if (metadata?.readme !== readme || metadata?.shortDescription !== description) {
-    add(`Update project metadata for ${title}`, () => client.graphql(
-      `mutation Update($input: UpdateProjectV2Input!) {
-        updateProjectV2(input: $input) { projectV2 { id } }
-      }`, { input: { projectId, title, readme, shortDescription: description } },
-    ));
-  }
-  if (!linked) {
-    add(`Link ${title} to ${client.repo}`, () => client.graphql(
-      `mutation Link($input: LinkProjectV2ToRepositoryInput!) {
-        linkProjectV2ToRepository(input: $input) { repository { id } }
-      }`, { input: { projectId, repositoryId } },
-    ));
-  }
   for (const [name, options] of fields) {
-    if (!options.length || existing.has(name)) continue;
+    if (!options.length || existing.has(name)) {
+      add("project", options.length ? "preserve" : "skip", name, {
+        reason: options.length ? "Existing field options are project-owned" : "No options selected",
+      });
+      continue;
+    }
     const singleSelectOptions = options.map(name => ({ name, color: "GRAY", description: "" }));
-    add(`Create project field ${name} (${options.join(", ")})`, () => client.graphql(
-      `mutation Field($input: CreateProjectV2FieldInput!) {
+    add("project", "create", name, {
+      reason: options.join(", "),
+      dependsOn,
+      apply: () => client.graphql(`mutation Field($input: CreateProjectV2FieldInput!) {
         createProjectV2Field(input: $input) { clientMutationId }
-      }`, { input: { projectId, name, dataType: "SINGLE_SELECT", singleSelectOptions } },
-    ));
+      }`, { input: { projectId, name, dataType: "SINGLE_SELECT", singleSelectOptions } }),
+    });
   }
+  for (const instruction of definition.manual) add("project", "manual", instruction, { dependsOn });
 }
