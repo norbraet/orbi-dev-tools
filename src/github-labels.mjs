@@ -1,19 +1,19 @@
-import { readFileSync } from "node:fs";
-import { parse } from "yaml";
 import { run } from "./command.mjs";
+import { checkMapping, readDefinition } from "./github-yaml.mjs";
 
 export function readLabels(file) {
-  try {
-    const document = parse(readFileSync(file, "utf8"));
+  return readDefinition(file, "labels", document => {
     if (!Array.isArray(document?.labels)) {
       throw new Error("Expected a labels array.");
     }
+    checkMapping(document, "", ["labels"]);
     const names = new Set();
     for (const [index, label] of document.labels.entries()) {
       const location = `labels[${index}]`;
       if (typeof label?.name !== "string" || !label.name.trim()) {
         throw new Error(`${location}.name must be a nonempty string.`);
       }
+      checkMapping(label, location, ["name", "color", "description"]);
       if (typeof label.color !== "string" || !/^[0-9a-f]{6}$/i.test(label.color)) {
         throw new Error(`${location}.color must be a six-digit hex string.`);
       }
@@ -27,9 +27,7 @@ export function readLabels(file) {
       names.add(name);
     }
     return document.labels;
-  } catch (error) {
-    throw new Error(`Cannot read labels from ${file}: ${error.message}`, { cause: error });
-  }
+  });
 }
 
 export function labelArguments({ name, color, description }, repository) {
