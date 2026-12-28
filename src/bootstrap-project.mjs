@@ -133,7 +133,7 @@ export function prepareProject(client, definition, add) {
     ));
   }
   for (const [name, options] of fields) {
-    if (existing.has(name)) continue;
+    if (!options.length || existing.has(name)) continue;
     const singleSelectOptions = options.map(name => ({ name, color: "GRAY", description: "" }));
     add(`Create project field ${name} (${options.join(", ")})`, () => client.graphql(
       `mutation Field($input: CreateProjectV2FieldInput!) {

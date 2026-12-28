@@ -11,8 +11,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initializeGitHub } from "../src/init-github.mjs";
+import { readProject } from "../src/github-project.mjs";
 
-async function withProject(callback) {
+async function withProject(callback, projectName = "Example Delivery") {
   const previousDirectory = process.cwd();
   const directory = mkdtempSync(join(tmpdir(), "orbi-dev-tools-"));
   writeFileSync(
@@ -25,7 +26,7 @@ async function withProject(callback) {
       github: {
         owner: "example-owner",
         repositoryName: "example-repository",
-        projectName: "Example Delivery",
+        projectName,
       },
     }),
   );
@@ -80,6 +81,14 @@ test("creates the GitHub baseline using local configuration", async () => {
       assert.doesNotMatch(content, /\{\s*\{\s*[A-Z_]+\s*\}\s*\}/, file.name);
     }
   });
+});
+
+test("initialization keeps YAML punctuation and template tokens literal", async () => {
+  const title = "Team: Platform #1 {{REPOSITORY}}";
+  await withProject(async directory => {
+    await initializeGitHub([]);
+    assert.equal(readProject(join(directory, ".github/project.yml")).title, title);
+  }, title);
 });
 
 test("preserves existing files unless --force is supplied", async () => {

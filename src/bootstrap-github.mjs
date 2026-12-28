@@ -1,65 +1,13 @@
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { parse } from "yaml";
 import { parseOptions } from "./arguments.mjs";
 import { validateScopes } from "./bootstrap-options.mjs";
 import { preparePolicies } from "./bootstrap-policies.mjs";
 import { prepareProject } from "./bootstrap-project.mjs";
 import { loadConfig } from "./config.mjs";
 import { labelArguments, readLabels } from "./github-labels.mjs";
+import { readMilestones } from "./github-milestones.mjs";
+import { readProject } from "./github-project.mjs";
 import { verifyTarget } from "./github-target.mjs";
-
-const fieldNames = {
-  delivery_status: "Delivery status",
-  priority: "Priority",
-  effort: "Effort",
-  area: "Area",
-};
-
-function readDefinition(path, validate) {
-  try {
-    return validate(parse(readFileSync(path, "utf8")));
-  } catch (error) {
-    throw new Error(`Cannot read ${path}: ${error.message}`, { cause: error });
-  }
-}
-
-function required(value, field) {
-  if (typeof value !== "string" || !value.trim()) throw new Error(`Expected nonempty ${field}.`);
-  return value;
-}
-
-function readProject(document) {
-  const title = required(document?.title, "title");
-  const description = required(document.description, "description");
-  const readme = required(document.readme, "readme").trimEnd();
-  if (!document.fields || typeof document.fields !== "object" || Array.isArray(document.fields)) {
-    throw new Error("Expected a fields mapping.");
-  }
-  const fields = Object.entries(document.fields).map(([key, options]) => {
-    if (!Object.hasOwn(fieldNames, key)) throw new Error(`Unknown project field: ${key}.`);
-    if (!Array.isArray(options) || !options.length || new Set(options).size !== options.length) {
-      throw new Error(`Expected unique options for fields.${key}.`);
-    }
-    return [fieldNames[key], options.map(value => required(value, `fields.${key} option`))];
-  });
-  return { title, description, readme, fields };
-}
-
-function readMilestones(document) {
-  if (!Array.isArray(document?.milestones)) throw new Error("Expected a milestones array.");
-  const titles = new Set();
-  for (const [index, item] of document.milestones.entries()) {
-    required(item?.title, `milestones[${index}].title`);
-    required(item.description, `milestones[${index}].description`);
-    if (item.previous_title !== undefined) required(item.previous_title, `milestones[${index}].previous_title`);
-    for (const title of [item.title, item.previous_title].filter(Boolean)) {
-      if (titles.has(title)) throw new Error(`Duplicate milestone title: ${title}.`);
-      titles.add(title);
-    }
-  }
-  return document.milestones;
-}
 
 function prepareMilestones(client, milestones, add) {
   if (!milestones.length) return;
@@ -85,8 +33,8 @@ export async function bootstrapGitHub(args, { cwd = process.cwd(), execute } = {
 
   // Finish all selected local validation and remote discovery before any writes.
   const labels = scopes.has("labels") && readLabels(resolve(root, github.labelsFile));
-  const milestones = scopes.has("milestones") && readDefinition(resolve(root, github.milestonesFile), readMilestones);
-  const project = scopes.has("project") && readDefinition(resolve(root, github.projectFile), readProject);
+  const milestones = scopes.has("milestones") && readMilestones(resolve(root, github.milestonesFile));
+  const project = scopes.has("project") && readProject(resolve(root, github.projectFile));
   const client = verifyTarget(root, github, scopes, execute);
   const actions = [];
   const add = (summary, apply) => actions.push({ summary, apply });

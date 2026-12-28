@@ -59,6 +59,8 @@ labels:
 for (const [name, content, message] of [
   ["malformed YAML", "labels: [", /Cannot read labels from/],
   ["missing labels", "other: []", /Expected a labels array/],
+  ["unexpected root key", "labels: []\nextra: true", /Unsupported field: extra/],
+  ["unexpected label key", "labels: [{name: bug, extra: true}]", /labels\[0\]\.extra/],
   ["non-array labels", "labels: {}", /Expected a labels array/],
   ["null entry", "labels: [null]", /labels\[0\]\.name/],
   ["empty name", 'labels: [{name: " ", color: abcdef, description: ok}]', /labels\[0\]\.name/],
