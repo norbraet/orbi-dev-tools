@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { applyPlan } from "../src/plan-execution.mjs";
 import { bootstrapGitHub, planBootstrap } from "../src/bootstrap-github.mjs";
-import { bootstrapScopes } from "../src/bootstrap-options.mjs";
+import { bootstrapScopes } from "../src/config-schema.mjs";
 import { renderProject } from "../src/github-project.mjs";
 
 const template = name => readFileSync(new URL(`../templates/github/${name}.yml`, import.meta.url), "utf8");

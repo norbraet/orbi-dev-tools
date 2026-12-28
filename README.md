@@ -125,8 +125,17 @@ The [solo example](templates/config/solo.json) explicitly adds labeler and
 selects labels for bootstrap. Selection alone never runs a command. Map
 `.orbi-dev-tools.json` in your editor to the packaged JSON Schema at
 `node_modules/@norbraet/orbi-dev-tools/templates/config/schema-v1.json`.
-The [schema](templates/config/schema-v1.json) covers shape and completion.
-Use the CLI for branch relationships, safe paths and capability conflicts.
+The CLI uses Ajv 8 to validate the input offline against this same
+[draft-07 schema](templates/config/schema-v1.json) before resolving settings.
+The schema owns field names, types, allowed values and list constraints.
+Validation never inserts defaults, converts values or drops unknown fields.
+Unversioned input uses the same structural rules with version-only fields
+excluded and a nonempty bootstrap list when supplied.
+
+Orbi resolves profiles and overrides, then checks branch relationships,
+safe paths, repository identity and capability conflicts. A file can pass
+editor validation and still fail these checks. For example, an integration
+branch is a valid string but cannot be specified for a single-branch project.
 
 ### Branch strategy
 

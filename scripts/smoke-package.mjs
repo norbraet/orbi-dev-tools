@@ -153,9 +153,17 @@ try {
   cli(["validate-commit-message", "--message", "feat(1): verify packaged CLI"]);
   const schema = consumerRequire("@norbraet/orbi-dev-tools/templates/config/schema-v1.json");
   assert.equal(schema.properties.schemaVersion.const, 1);
+  assert.ok(manifest.dependencies.ajv, "The installed CLI must declare its schema validator");
+  const configPath = join(consumer, ".orbi-dev-tools.json");
+  writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, github: { stale: { enabled: "false" } } }));
+  const invalid = spawnSync(process.execPath, [join(installed, manifest.bin["orbi-dev-tools"]), "config", "validate"], {
+    cwd: consumer, encoding: "utf8", env: { PATH: consumer },
+  });
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /Invalid github\.stale\.enabled: .*boolean/);
   for (const profile of ["minimal", "solo"]) {
     const example = readFileSync(join(installed, "templates/config", profile + ".json"), "utf8");
-    writeFileSync(join(consumer, ".orbi-dev-tools.json"), example);
+    writeFileSync(configPath, example);
     assert.match(cli(["config", "validate"]), new RegExp("profile " + profile));
     assert.match(cli(["config", "show"]), /branches.strategy = .*\((profile|project)\)/);
     assert.equal(existsSync(join(consumer, ".github")), false);
@@ -197,7 +205,6 @@ try {
   assert.equal(output.split("[dry-run] gh label create ").length - 1, 13);
   const workflow = join(consumer, ".github/workflows/stale.yml");
   assert.equal(existsSync(workflow), false);
-  const configPath = join(consumer, ".orbi-dev-tools.json");
   const config = JSON.parse(readFileSync(configPath, "utf8"));
   config.github.stale = { enabled: true, pullRequests: { daysBeforeStale: 45 } };
   writeFileSync(configPath, JSON.stringify(config));

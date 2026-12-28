@@ -81,9 +81,9 @@
     }
   },
   "definitions": {
-    "text": { "type": "string", "minLength": 1, "pattern": "^\\S(.*\\S)?$" },
+    "text": { "type": "string", "minLength": 1, "pattern": "^(?!\\s)(?!.*[\\u0000-\\u001f\\u007f-\\u009f]).*\\S$" },
     "list": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/definitions/text" } },
-    "days": { "anyOf": [{ "const": -1 }, { "type": "integer", "minimum": 1 }] },
+    "days": { "anyOf": [{ "const": -1 }, { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }] },
     "inactivity": {
       "type": "object",
       "additionalProperties": false,
