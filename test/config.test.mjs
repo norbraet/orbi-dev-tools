@@ -25,14 +25,14 @@ test("discovers parent configuration and merges partial overrides without changi
   writeFileSync(join(root, ".orbi-dev-tools.json"), JSON.stringify({
     branches: { integration: "next" },
     commits: { allowedTypes: ["custom"] },
-    github: { owner: "example", requiredStatusChecks: ["Application tests"] },
+    github: { owner: "example", bootstrap: ["milestones"] },
   }));
   const { config, root: foundRoot } = loadConfig(child);
   assert.equal(foundRoot, root);
   assert.equal(config.branches.integration, "next");
   assert.equal(config.branches.release, "main");
   assert.deepEqual(config.commits.allowedTypes, ["custom"]);
-  assert.deepEqual(config.github.requiredStatusChecks, ["Application tests"]);
+  assert.deepEqual(config.github.bootstrap, ["milestones"]);
   assert.equal(config.github.labelsFile, ".github/labels.yml");
   assert.equal(defaultConfig.branches.integration, "develop");
 });
@@ -88,8 +88,6 @@ test("reports the nearest config path and the invalid field from nested director
     [{ github: { milestonesFile: "C:\\outside.yml" } }, "github.milestonesFile"],
     [{ github: { projectFile: "dir\\..\\outside.yml" } }, "github.projectFile"],
     [{ github: { projectFile: null } }, "github.projectFile"],
-    [{ github: { requiredStatusChecks: ["CI", "CI"] } }, "github.requiredStatusChecks[1]"],
-    [{ github: { requiredStatusChecks: [""] } }, "github.requiredStatusChecks[0]"],
   ]) {
     writeFileSync(file, JSON.stringify(override));
     assert.throws(() => loadConfig(child), (error) =>
@@ -113,11 +111,10 @@ test("preserves explicit false, empty policy lists and paths with spaces", (t) =
   writeFileSync(join(root, ".orbi-dev-tools.json"), JSON.stringify({
     branches: { protected: [], release: "release/stable" },
     pullRequests: { requireIssueBranchPrefix: false, template: "docs/PR template.md" },
-    github: { requiredStatusChecks: [] },
   }));
   const { config } = loadConfig(root);
   assert.deepEqual(config.branches.protected, []);
   assert.equal(config.pullRequests.requireIssueBranchPrefix, false);
   assert.equal(config.pullRequests.template, "docs/PR template.md");
-  assert.deepEqual(config.github.requiredStatusChecks, []);
+  assert.equal(Object.hasOwn(config.github, "requiredStatusChecks"), false);
 });

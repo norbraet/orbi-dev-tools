@@ -29,6 +29,27 @@ function fixture(t) {
   };
 }
 
+test("legacy ruleset options give migration guidance before writing or contacting GitHub", t => {
+  const { config, run } = fixture(t);
+  const github = { owner: "example", repositoryName: "sample" };
+  for (const [legacy, message] of [
+    [{ requiredStatusChecks: [] }, /github.requiredStatusChecks: remove this setting/],
+    [{ bootstrap: ["rulesets"] }, /remove the rulesets scope.*skip bootstrap/],
+  ]) {
+    writeFileSync(config, JSON.stringify({ github: { ...github, ...legacy } }));
+    for (const args of [["init-github", "--force"], ["bootstrap-github", "--only", "labels"]]) {
+      const result = run(...args);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, message);
+      assert.match(result.stderr, /GitHub Settings/);
+    }
+  }
+  writeFileSync(config, JSON.stringify({ github }));
+  const result = run("bootstrap-github", "--only=labels,rulesets");
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /--only: remove the rulesets scope/);
+});
+
 test("offline previews, typos and extra arguments never generate files", (t) => {
   const { config, run } = fixture(t);
   writeFileSync(config, JSON.stringify({ github: { owner: "example", repositoryName: "sample" } }));

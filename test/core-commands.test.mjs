@@ -181,8 +181,8 @@ test("invalid options fail before Git, Bash or GitHub commands", async (t) => {
   assert.deepEqual(calls, []);
 });
 
-test("invalid settings stop external commands before any subprocess", async (t) => {
-  const { calls } = project(t, { config: { github: { requiredStatusChecks: [false] } } });
+test("removed ruleset settings stop external commands before any subprocess", async (t) => {
+  const { calls } = project(t, { config: { github: { requiredStatusChecks: ["CI"] } } });
   for (const command of [forbidProtectedBranch, bootstrapGitHub, createPullRequest, promoteRelease]) {
     await assert.rejects(command([]), /github.requiredStatusChecks/);
   }

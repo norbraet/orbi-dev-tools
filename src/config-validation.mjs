@@ -25,12 +25,8 @@ function list(field, values, validate = text) {
   }
 }
 
-export function validateRequiredStatusChecks(values) {
-  list("github.requiredStatusChecks", values);
-}
-
 // Check branch shorthand locally, including for commands that do not need Git.
-// Double quotes would also break the generated workflow and ruleset strings.
+// Double quotes would also break the generated workflow strings.
 export function validateBranch(field, value) {
   text(field, value);
   if (
@@ -58,6 +54,10 @@ export function validateFields(field, value, defaults) {
   for (const key of Object.keys(value)) {
     if (!Object.hasOwn(defaults, key)) {
       const location = field ? `${field}.${key}` : key;
+      if (location === "github.requiredStatusChecks") {
+        invalid(location, "remove this setting and any rulesets scope from github.bootstrap. " +
+          "Manage required checks in GitHub Settings → Rules");
+      }
       invalid(location, `unknown setting, choose from ${Object.keys(defaults).join(", ")}`);
     }
   }
@@ -89,7 +89,6 @@ export function validateConfig({ branches, commits, pullRequests, github }, { re
   for (const key of ["labelsFile", "milestonesFile", "projectFile"]) {
     filePath(`github.${key}`, github[key]);
   }
-  validateRequiredStatusChecks(github.requiredStatusChecks);
   validateScopes(github.bootstrap);
   text("github.host", github.host);
   if (github.host.length > 253 || github.host.split(".").some(

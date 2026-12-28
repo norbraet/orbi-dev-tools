@@ -17,8 +17,7 @@
     "src/",
     "templates/",
     "scripts/bootstrap-github.sh",
-    "scripts/sync-github-labels.mjs",
-    "scripts/required-status-checks.mjs"
+    "scripts/sync-github-labels.mjs"
   ],
   "type": "module",
   "bin": {
