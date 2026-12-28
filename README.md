@@ -109,7 +109,6 @@ keys, explicit `null`, blank strings and duplicate list entries are rejected.
 | `github.labelsFile` | `.github/labels.yml` | Relative file path |
 | `github.milestonesFile` | `.github/milestones.yml` | Relative file path |
 | `github.projectFile` | `.github/project.yml` | Relative file path |
-| `github.requiredStatusChecks` | `["Quality checks", "conventional-title"]` | Array of check names. An empty array disables required checks. |
 
 Replace the example identity and project title in the supplied template.
 Omit optional fields to inherit defaults. Use paths relative to the project
@@ -261,7 +260,6 @@ pnpm exec orbi-dev-tools bootstrap-github --only labels --dry-run
 | `discussions` | Enable Discussions. Check the generated issue form contact link if leaving Discussions disabled. |
 | `branches` | Create the integration branch from the release branch when missing. |
 | `default-branch` | Make integration the default. It must exist or be created with `branches` in the same run. |
-| `rulesets` | Manage the named branch ruleset for release and integration, including the configured required checks. Review the rendered rules before applying. |
 | `workflow-write` | Grant the default workflow token write permissions. |
 | `workflow-approvals` | Allow GitHub Actions to approve pull requests. |
 
@@ -271,14 +269,26 @@ Selecting fewer scopes does not undo earlier changes.
 
 ### Migrating an existing setup
 
-Older versions attempted every operation. To restore the two-branch workflow
-with labels, milestones, a Project, Discussions and the ruleset, preview this
-selection from the consuming project. Check that the generated workflows
-supply the required job names before enabling the ruleset.
+Repository owners manage branch rules in GitHub. Upgrading the CLI leaves
+existing rulesets in place. Before running commands with an older configuration:
+
+1. Remove `github.requiredStatusChecks` from `.orbi-dev-tools.json`, even if
+   the value is `[]`. The shared configuration validator rejects this key.
+2. Remove `rulesets` from `github.bootstrap` and any `--only` lists, including
+   CI scripts. A mixed request fails before any operation runs.
+3. If rulesets were your only scope, remove the bootstrap invocation and
+   the `github.bootstrap` setting. An empty list is invalid. Running bootstrap
+   without an explicit selection defaults to syncing labels.
+4. Unset `ORBI_DEV_TOOLS_REQUIRED_STATUS_CHECKS` and remove calls to the retired
+   `scripts/required-status-checks.mjs` helper. Review [branch protection](#branch-protection)
+   before changing the default branch.
+
+For a two-branch project that also uses labels, milestones, a Project and
+Discussions, preview the selected operations from the consuming project.
 
 ```sh
 pnpm exec orbi-dev-tools bootstrap-github --dry-run \
-  --only labels,milestones,project,discussions,branches,default-branch,rulesets
+  --only labels,milestones,project,discussions,branches,default-branch
 ```
 
 To persist this selection, set the following fields inside the existing
@@ -289,7 +299,7 @@ configuration, keeping your own identity and branch names.
   "github": {
     "owner": "example-owner",
     "repositoryName": "example-repository",
-    "bootstrap": ["labels", "milestones", "project", "discussions", "branches", "default-branch", "rulesets"]
+    "bootstrap": ["labels", "milestones", "project", "discussions", "branches", "default-branch"]
   }
 }
 ```
@@ -297,11 +307,11 @@ configuration, keeping your own identity and branch names.
 The previous workflow permission changes require additionally selecting
 `workflow-write` and `workflow-approvals`. Direct invocations of
 `scripts/bootstrap-github.sh` now delegate to the CLI. Move old
-`ORBI_DEV_TOOLS_*` path, branch and check overrides into the corresponding
+`ORBI_DEV_TOOLS_*` path and branch overrides into the corresponding
 JSON fields and unset them before running the wrapper.
 
 Both preview and apply validate the selected files and complete discovery
-before writing. Ambiguous Project titles, conflicting rulesets and failed
+before writing. Ambiguous Project titles and failed
 reads stop the run. Preview performs live reads and cannot guarantee write
 access. A write failure can leave earlier operations applied. Review a new
 preview before retrying.
@@ -366,28 +376,35 @@ maintainers. Bootstrap validates these strings and leaves setup to you.
 It checks all visible pages for duplicate Project titles, existing fields
 and repository links before applying changes.
 
-#### Rulesets
+## Branch protection
 
-The default branch ruleset requires `Quality checks` and `conventional-title`,
-matching the generated CI and PR-title workflows. If you rename those jobs or
-add application checks, set `github.requiredStatusChecks` in
-`.orbi-dev-tools.json` to the complete list of required check names. This list
-replaces the defaults; use the job's `name`, or its job ID when no name is set.
-For example:
+Orbi Dev Tools generates workflow files and can guard local commits through
+`branches.protected`. It never reads, creates, edits or deletes GitHub rulesets
+during initialization or bootstrap. Manage protections in **Settings → Rules →
+Rulesets** on GitHub.
 
-```json
-{
-  "github": {
-    "requiredStatusChecks": ["Quality checks", "conventional-title", "Integration tests"]
-  }
-}
-```
+Review any older `Protect main and develop` ruleset alongside branch-specific
+and organization rules. [GitHub combines applicable rules](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets).
+Check for gaps before retiring an older rule. Changing the default branch can
+move protections that target the default branch even though the ruleset itself
+is unchanged.
 
-Inspect the ruleset JSON with `bootstrap-github --only rulesets --dry-run`.
-The managed name is `Protect <release> and <integration>`. For custom branch
-names, review any legacy ruleset named `Protect main and develop` separately.
-A matching repository ruleset must target the same two branches. Existing
-review rules and other unrelated protections are retained.
+For a single permanent branch, protect the release branch directly. For two
+permanent branches, consider explicit targets for `develop` and `main` so you
+can choose different merge methods and review requirements. Start with pull
+requests, deletion protection and blocked force pushes.
+
+| Project | Review guidance |
+|---|---|
+| Solo | Keep required approvals at zero while you are the only reviewer. |
+| Team | Require an independent approval when reviewers are available. |
+| Open source | Identify maintainers for sensitive paths and test CI on a fork PR before requiring it. |
+
+Open a representative pull request against each target. In its Checks tab,
+confirm the actual check names and providers, including each matrix job and
+external integration. Verify that required checks run for documentation-only
+changes and release PRs too. On a new repository, wait for the first CI run
+before [selecting required checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-status-checks-to-pass-before-merging).
 
 ## Development
 
