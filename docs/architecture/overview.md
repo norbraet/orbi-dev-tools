@@ -41,6 +41,9 @@ diagnostics describe **how Orbi helps** in each area.
 
 ### What belongs in the toolkit
 
+Before adding an integration, apply the
+[integration criteria in ADR 0001](../adr/0001-single-modular-cli.md#integration-criteria).
+
 Keep one modular CLI. A Flutter app, a Python service and a TypeScript library
 can all offer a familiar way to set up, test, check and release work. Each
 project decides what those tasks actually run. A project can use issue forms
@@ -163,11 +166,10 @@ is still open. A main-only project can use the same evidence without a promotion
 
 ## Decisions and handovers
 
-Write an ADR when a choice has lasting consequences, affects several projects
-or would be expensive to rediscover. Include context, alternatives, the decision,
-consequences, date, status and links. Start as proposed. When a later decision
-supersedes it, link both records and keep the original rationale. Routine
-implementation details can stay in a PR.
+Check the [decision log](../adr/README.md) before changing a convention.
+Write an Architecture Decision Record (ADR) when a choice has lasting
+consequences, affects several projects or would be expensive to rediscover.
+Routine implementation details can stay in a PR.
 
 Keep agent instructions short and point to authoritative documents. A fresh
 session should be able to find the issue, current revision, relevant ADRs,

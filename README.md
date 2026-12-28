@@ -5,7 +5,8 @@ project-management scripts with a small npm-compatible command-line tool.
 
 Read the [product vision and working agreements](docs/architecture/overview.md)
 for the five areas of Orbi, who owns each decision, and how work moves from
-an idea to a verified release.
+an idea to a verified release. The [decision log](docs/adr/README.md)
+explains why Orbi follows these conventions and how to change them.
 
 ## Install in a project
 
