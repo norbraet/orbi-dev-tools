@@ -141,7 +141,9 @@ export function planInitialization({ cwd = process.cwd(), force = false } = {}) 
   });
 }
 
-export async function initializeGitHub(args, options = {}, executePlan = runPlan) {
-  const { values } = parseOptions(args, { force: { type: "boolean" }, "dry-run": { type: "boolean" } });
-  return executePlan(planInitialization({ ...options, force: values.force }), values["dry-run"]);
+export const initializationOptions = { force: { type: "boolean" }, "dry-run": { type: "boolean" } };
+
+export async function initializeGitHub(args) {
+  const { values } = parseOptions(args, initializationOptions);
+  return runPlan(planInitialization({ force: values.force }), values["dry-run"]);
 }

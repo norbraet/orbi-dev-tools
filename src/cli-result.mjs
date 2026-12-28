@@ -1,71 +1,87 @@
 import { readFileSync } from "node:fs";
+import { parseOptions } from "./arguments.mjs";
 import { inspectConfig, printConfig } from "./config-inspection.mjs";
-import { initializeGitHub } from "./init-github.mjs";
-import { bootstrapGitHub } from "./bootstrap-github.mjs";
+import { initializationOptions, planInitialization } from "./init-github.mjs";
+import { bootstrapOptions, planBootstrap } from "./bootstrap-github.mjs";
 import { previewPullRequest } from "./create-pr.mjs";
 import { runUnattended } from "./command.mjs";
 import { applyPlan } from "./plan-execution.mjs";
 import { printPlan } from "./plan-output.mjs";
 import { problem, diagnostic, publicResult } from "./diagnostics.mjs";
 
-const modes = {
-  capabilities: ["read"],
-  "config validate": ["read"],
-  "config show": ["read"],
-  "preview-pr": ["preview"],
-  "init-github": ["preview", "apply"],
-  "bootstrap-github": ["preview", "apply"],
+const automation = {
+  json: { type: "boolean" }, "non-interactive": { type: "boolean" },
+  apply: { type: "boolean" }, "output-version": { type: "string" },
 };
-const globalOptions = new Set(["--json", "--non-interactive", "--apply", "--output-version"]);
-const optionName = arg => arg.split("=", 1)[0];
-
-export function usesContract(args) {
-  return args[0] === "config" || Object.hasOwn(modes, args[0]) ||
-    args.some(arg => globalOptions.has(optionName(arg)));
-}
+const commands = {
+  capabilities: { modes: ["read"], run: capabilities },
+  "config validate": { modes: ["read"], run: inspectConfig },
+  "config show": {
+    modes: ["read"], options: { only: { type: "string" }, base: { type: "string" } },
+    run: (values, context) => inspectConfig(values, context, true),
+  },
+  "preview-pr": {
+    modes: ["preview"], options: { base: { type: "string", short: "B" }, draft: { type: "boolean" } },
+    run: previewPullRequest,
+  },
+  "init-github": {
+    modes: ["preview", "apply"], options: initializationOptions,
+    plan: (values, context) => planInitialization({ ...context, force: values.force }),
+  },
+  "bootstrap-github": {
+    modes: ["preview", "apply"], options: bootstrapOptions,
+    plan: (values, context) => planBootstrap({ ...context, selected: values.only?.split(",") }),
+  },
+};
 
 function capabilities() {
   const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  return { cliVersion: version, outputVersions: [1], commands: Object.entries(modes).map(([name, modes]) =>
-    ({ name, modes, json: true, nonInteractive: true })) };
+  const supported = Object.entries(commands).map(([name, { modes }]) =>
+    ({ name, modes, json: true, nonInteractive: true }));
+  return { result: { cliVersion: version, outputVersions: [1], commands: supported } };
 }
 
+export function hasAutomationFlag(args) {
+  return args.some(arg => arg.startsWith("--") && Object.hasOwn(automation, arg.slice(2).split("=", 1)[0]));
+}
+
+export function supportsCommand(name) {
+  return name === "config" || Object.hasOwn(commands, name);
+}
+
+// Allow flags before or after a command. Validate its options before any discovery.
+const allOptions = Object.assign({}, automation, ...Object.values(commands).map(cmd => cmd.options));
+
 function parseInvocation(args, response) {
-  const flags = new Set();
-  const rest = [];
-  for (let index = 0; index < args.length; index++) {
-    const arg = args[index];
-    if (arg === "--") throw problem("USAGE_INVALID", "Unexpected end of options.");
-    const name = optionName(arg);
-    if (!globalOptions.has(name)) {
-      rest.push(arg);
-      continue;
-    }
-    if (flags.has(name)) throw problem("USAGE_INVALID", "Duplicate option " + name + ".");
-    flags.add(name);
-    if (name === "--output-version") {
-      const version = arg === name ? args[++index] : arg.slice(name.length + 1);
-      if (version !== "1") throw problem("OUTPUT_VERSION_UNSUPPORTED", "Unsupported output version.");
-    } else if (arg !== name) throw problem("USAGE_INVALID", name + " takes no value.");
-  }
-  const command = rest.shift();
-  const name = command === "config" ? "config " + rest[0] : command;
-  if (!Object.hasOwn(modes, name) || command.includes(" ")) {
+  const { values, positionals } = parseOptions(args, allOptions, true);
+  const [command, action] = positionals;
+  const name = command === "config" ? "config " + action : command;
+  if (!Object.hasOwn(commands, name) || command.includes(" ")) {
     throw problem("COMMAND_UNSUPPORTED", "This command does not support structured execution.");
   }
   response.command = name;
-  const unattended = flags.has("--json") || flags.has("--non-interactive") || flags.has("--output-version");
-  const apply = flags.has("--apply");
-  const preview = rest.includes("--dry-run");
-  response.mode = modes[name].length === 1 ? modes[name][0] : preview ? "preview" : "apply";
-  if (apply && response.mode !== "apply") throw problem("USAGE_INVALID", "Cannot combine --apply with a preview or read.");
-  if (unattended && response.mode === "apply" && !apply) {
+  const handler = commands[name];
+  if (positionals.length !== (command === "config" ? 2 : 1)) {
+    throw problem("USAGE_INVALID", "Unexpected command argument.");
+  }
+  for (const key of Object.keys(values)) {
+    if (!Object.hasOwn(automation, key) && !Object.hasOwn(handler.options ?? {}, key)) {
+      throw problem("USAGE_INVALID", "Unsupported option --" + key + ".");
+    }
+  }
+  if (values["output-version"] !== undefined && values["output-version"] !== "1") {
+    throw problem("OUTPUT_VERSION_UNSUPPORTED", "Unsupported output version.");
+  }
+  response.mode = handler.plan && !values["dry-run"] ? "apply" : handler.modes[0];
+  if (values.apply && response.mode !== "apply") throw problem("USAGE_INVALID", "Cannot combine --apply with a preview or read.");
+  const unattended = values.json || values["non-interactive"] || values["output-version"];
+  if (response.mode === "apply" && unattended && !values.apply) {
     throw problem("APPROVAL_REQUIRED", "Choose --dry-run or --apply explicitly.");
   }
-  return { command, rest };
+  return { handler, values };
 }
 
-function executePlan(response, plan, preview) {
+function executePlan(response, plan) {
   const { target, root, scopes, operations } = plan.report;
   response.target = { repository: target, root };
   const result = { scopes, operations, completed: [], failed: null, pending: [] };
@@ -75,47 +91,29 @@ function executePlan(response, plan, preview) {
       code: "MANUAL_STEP", message: op.resource + (op.reason ? " — " + op.reason : ""),
     });
   }
-  if (operations.some(op => op.action === "conflict")) {
-    throw problem("PLAN_CONFLICT", "The plan contains conflicts. No changes were made.");
-  }
-  if (response.mode === "preview" || preview) return;
   try {
-    result.completed = applyPlan(plan).map(op => op.id);
+    result.completed = applyPlan(plan, { preview: response.mode === "preview" }).map(op => op.id);
   } catch (error) {
-    if (error.failed) {
-      result.completed = error.completed.map(op => op.id);
-      result.failed = error.failed.id;
-      result.pending = error.pending.map(op => op.id);
-      throw error.cause;
-    }
-    throw error;
+    if (!error.failed) throw error;
+    result.completed = error.completed.map(op => op.id);
+    result.failed = error.failed.id;
+    result.pending = error.pending.map(op => op.id);
+    throw error.cause;
   }
 }
 
 // The returned document never contains private state, callbacks or raw child output.
-export async function executeInvocation(args, options = {}) {
+export function executeInvocation(args, options = {}) {
   const response = { schemaVersion: 1, command: null, mode: null, status: "success",
     target: null, result: null, warnings: [], errors: [] };
   let exitCode = 0;
   try {
-    const { command, rest } = parseInvocation(args, response);
+    const { handler, values } = parseInvocation(args, response);
     const context = { execute: runUnattended, ...options };
-    if (command === "capabilities") {
-      if (rest.length) throw problem("USAGE_INVALID", "Unexpected capabilities argument.");
-      response.result = capabilities();
-    } else if (command === "config") {
-      Object.assign(response, inspectConfig(rest, context));
-    } else if (command === "preview-pr") {
-      Object.assign(response, previewPullRequest(rest, context));
-    } else if (command === "init-github" || command === "bootstrap-github") {
-      const prepare = command === "init-github" ? initializeGitHub : bootstrapGitHub;
-      await prepare(rest, context, (plan, preview) => executePlan(response, plan, preview));
-    } else {
-      throw problem("COMMAND_UNSUPPORTED", "No handler for this command.");
-    }
+    if (handler.plan) executePlan(response, handler.plan(values, context));
+    else Object.assign(response, handler.run(values, context));
   } catch (error) {
-    const usage = error.code?.startsWith("ERR_PARSE_ARGS_");
-    const { issue, exit } = diagnostic(usage ? problem("USAGE_INVALID", error.message) : error);
+    const { issue, exit } = diagnostic(error);
     response.errors.push(issue);
     if (error.discovered?.length && !response.result) {
       response.result = { operations: error.discovered, discoveryIncomplete: true, completed: [] };
@@ -124,8 +122,9 @@ export async function executeInvocation(args, options = {}) {
     response.status = partial ? "partial" : exit === 3 ? "blocked" : "failure";
     exitCode = partial ? 4 : exit;
     // Keep established text-only exit behavior for existing scripts.
-    if (!args.some(arg => globalOptions.has(optionName(arg))) && response.command && !partial &&
-        response.command !== "preview-pr" && response.command !== "capabilities") exitCode = 1;
+    if (!hasAutomationFlag(args) && ["config", "init-github", "bootstrap-github"].includes(args[0]) && !partial) {
+      exitCode = 1;
+    }
   }
   return { response: publicResult(response), exitCode };
 }

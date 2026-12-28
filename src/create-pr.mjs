@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseOptions, parsePullRequestOptions } from "./arguments.mjs";
+import { parsePullRequestOptions } from "./arguments.mjs";
 import { problem } from "./diagnostics.mjs";
 import { loadConfig } from "./config.mjs";
 import {
@@ -60,8 +60,7 @@ function renderPullRequest(cwd, requestedBase, execute) {
     references: issueNumber && body.includes("Closes #" + issueNumber) ? ["Closes #" + issueNumber] : [] };
 }
 
-export function previewPullRequest(args, { cwd = process.cwd(), execute = runUnattended } = {}) {
-  const { values } = parseOptions(args, { base: { type: "string", short: "B" }, draft: { type: "boolean" } });
+export function previewPullRequest(values, { cwd = process.cwd(), execute = runUnattended } = {}) {
   const { root, ...result } = renderPullRequest(cwd, values.base, execute);
   const warnings = [{ code: "LOCAL_REFS_ONLY", message: "Local refs may be stale. Review the base and closing keywords before submitting." }];
   return { target: { root }, result: { ...result, draft: !!values.draft }, warnings };

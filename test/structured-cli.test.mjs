@@ -72,6 +72,24 @@ test("discovery is independent of invalid project settings and unsupported flags
   assert.equal(json(2, ["config", "show", "--base", ".."]).errors[0].field, "--base");
 });
 
+test("global flags work in either position and invalid combinations stop before discovery", t => {
+  const { cwd, run, json } = fixture(t);
+  const leading = run(["--json", "--output-version", "1", "init-github", "--dry-run"]);
+  assert.equal(leading.status, 0, leading.stderr);
+  assert.deepEqual(check(JSON.parse(leading.stdout)), json(0, ["init-github", "--dry-run"]));
+  for (const args of [
+    ["init-github", "--only", "labels", "--apply"],
+    ["bootstrap-github", "--apply", "--force"],
+    ["config", "show", "--apply"],
+    ["init-github", "--apply", "--apply"],
+    ["init-github", "--apply", "--", "--dry-run"],
+    ["preview-pr", "--web"],
+  ]) {
+    assert.equal(json(2, args).errors[0].code, "USAGE_INVALID");
+  }
+  assert.deepEqual(readdirSync(cwd), [".orbi-dev-tools.json"]);
+});
+
 test("configuration output preserves types and origins and sanitizes both renderers", t => {
   const { config, json, run } = fixture(t);
   config({ schemaVersion: 1, github: { projectName: "ghp_private" } });
@@ -178,7 +196,7 @@ test("GitHub subprocess failures distinguish authentication, access and unknown 
   }
 });
 
-test("GitHub discovery, denied access and partial writes retain only public operation details", async t => {
+test("GitHub discovery, denied access and partial writes retain only public operation details", t => {
   const { cwd } = fixture(t);
   for (const key of ["GH_HOST", "GH_REPO", "ORBI_DEV_TOOLS_REQUIRED_STATUS_CHECKS"]) {
     const value = process.env[key];
@@ -207,20 +225,20 @@ test("GitHub discovery, denied access and partial writes retain only public oper
     if (scenario === "incomplete") throw problem("AUTH_REQUIRED", "Authentication required");
     return "[[]]";
   }
-  async function invoke(name, exit, ...args) {
+  function invoke(name, exit, ...args) {
     scenario = name;
-    const run = await executeInvocation(["bootstrap-github", "--json", "--only",
+    const run = executeInvocation(["bootstrap-github", "--json", "--only",
       name === "incomplete" ? "discussions,labels" : "labels", ...args], { cwd, execute });
     assert.equal(run.exitCode, exit, JSON.stringify(run.response));
     assert.doesNotMatch(JSON.stringify(run.response), /private/);
     return check(run.response);
   }
-  assert.equal((await invoke("preview", 0, "--dry-run")).result.operations.length, 3);
-  assert.equal((await invoke("denied", 3, "--dry-run")).status, "blocked");
-  assert.equal((await invoke("malformed", 1, "--dry-run")).errors[0].code, "RESPONSE_INVALID");
-  assert.equal((await invoke("incomplete", 4, "--apply")).result.discoveryIncomplete, true);
+  assert.equal(invoke("preview", 0, "--dry-run").result.operations.length, 3);
+  assert.equal(invoke("denied", 3, "--dry-run").status, "blocked");
+  assert.equal(invoke("malformed", 1, "--dry-run").errors[0].code, "RESPONSE_INVALID");
+  assert.equal(invoke("incomplete", 4, "--apply").result.discoveryIncomplete, true);
   assert.deepEqual(writes, []);
-  const partial = await invoke("apply", 4, "--apply");
+  const partial = invoke("apply", 4, "--apply");
   assert.equal(partial.errors[0].retryable, true);
   assert.deepEqual(partial.result.completed, ["labels:1"]);
   assert.equal(partial.result.failed, "labels:2");

@@ -1,14 +1,7 @@
-import { parseOptions } from "./arguments.mjs";
 import { workflows } from "./capabilities.mjs";
 import { loadConfig } from "./config.mjs";
 
-export function inspectConfig([action, ...args], { cwd = process.cwd() } = {}) {
-  if (!["validate", "show"].includes(action)) {
-    throw new Error("Use config validate or config show.");
-  }
-  const { values } = parseOptions(args, action === "show" ? {
-    only: { type: "string" }, base: { type: "string" },
-  } : {});
+export function inspectConfig(values, { cwd = process.cwd() }, show = false) {
   const { config, origins, base } = loadConfig(cwd, {
     selected: values.only?.split(","), base: values.base,
   });
@@ -16,7 +9,7 @@ export function inspectConfig([action, ...args], { cwd = process.cwd() } = {}) {
   const target = owner && repositoryName ? { repository: host + "/" + owner + "/" + repositoryName } : null;
   const result = { valid: true, configVersion: config.schemaVersion ?? null,
     profile: config.profile ?? null, strategy: config.branches.strategy ?? "promotion" };
-  if (action === "validate") return { target, result };
+  if (!show) return { target, result };
   const settings = {};
   for (const [path, origin] of Object.entries(origins)) {
     const value = path.split(".").reduce((object, key) => object[key], config);

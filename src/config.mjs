@@ -81,6 +81,14 @@ function merge(defaults, preset, project, origins, prefix = "") {
   return result;
 }
 
+function validateOverride(flag, check) {
+  try {
+    check();
+  } catch (error) {
+    throw problem("USAGE_INVALID", error.message, flag);
+  }
+}
+
 function resolveSettings(project, options) {
   validateStructure(project);
   const version = project?.schemaVersion;
@@ -105,22 +113,12 @@ function resolveSettings(project, options) {
   validateConfig(config, options);
   if (version) validateCapabilities(config);
   if (options.selected !== undefined) {
-    try {
-      validateScopes(options.selected, "--only");
-    } catch (error) {
-      throw problem("USAGE_INVALID", error.message, "--only");
-    }
+    validateOverride("--only", () => validateScopes(options.selected, "--only"));
     config.github.bootstrap = [...options.selected];
     origins["github.bootstrap"] = "flag --only";
     if (version) validateCapabilities(config);
   }
-  if (options.base !== undefined) {
-    try {
-      validateBranch("--base", options.base);
-    } catch (error) {
-      throw problem("USAGE_INVALID", error.message, "--base");
-    }
-  }
+  if (options.base !== undefined) validateOverride("--base", () => validateBranch("--base", options.base));
   return { config, origins, base: options.base ?? config.branches.integration };
 }
 

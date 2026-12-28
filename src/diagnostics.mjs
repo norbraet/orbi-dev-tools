@@ -28,7 +28,7 @@ export function problem(code, message, field) {
 }
 
 export function diagnostic(error) {
-  const code = error.publicCode ?? "EXECUTION_FAILED";
+  const code = error.publicCode ?? (error.code?.startsWith("ERR_PARSE_ARGS_") ? "USAGE_INVALID" : "EXECUTION_FAILED");
   const [exit, remedy, retryable = false] = definitions[code];
   return { exit, issue: { code, message: error.message, remedy, retryable,
     ...(error.field ? { field: error.field } : {}) } };

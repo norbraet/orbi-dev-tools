@@ -91,8 +91,9 @@ export function planBootstrap({ cwd = process.cwd(), execute, selected } = {}) {
   });
 }
 
-export async function bootstrapGitHub(args, options = {}, executePlan = runPlan) {
-  const { values } = parseOptions(args, { "dry-run": { type: "boolean" }, only: { type: "string" } });
-  const plan = planBootstrap({ ...options, selected: values.only?.split(",") });
-  return executePlan(plan, values["dry-run"]);
+export const bootstrapOptions = { "dry-run": { type: "boolean" }, only: { type: "string" } };
+
+export async function bootstrapGitHub(args, options = {}) {
+  const { values } = parseOptions(args, bootstrapOptions);
+  return runPlan(planBootstrap({ ...options, selected: values.only?.split(",") }), values["dry-run"]);
 }
