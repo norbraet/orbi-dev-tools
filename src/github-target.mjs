@@ -1,4 +1,13 @@
 import { run } from "./command.mjs";
+import { problem } from "./diagnostics.mjs";
+
+function parseResponse(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw problem("RESPONSE_INVALID", "GitHub CLI returned invalid JSON.");
+  }
+}
 
 // Never include raw remote URLs in errors. HTTPS remotes can contain credentials.
 function identity(remote, source) {
@@ -39,7 +48,7 @@ export function verifyTarget(root, github, scopes, execute = run) {
   const fields = ["url", "nameWithOwner", "id"];
   if (scopes.has("default-branch")) fields.push("defaultBranchRef");
   if (scopes.has("discussions")) fields.push("hasDiscussionsEnabled");
-  const view = JSON.parse(execute("gh", [
+  const view = parseResponse(execute("gh", [
     "repo", "view", "--json", fields.join(","),
   ], { ...options, env: { GH_REPO: "", GH_PROMPT_DISABLED: "1" } }));
   check(identity(view?.url, "gh repo view"), "gh repo view");
@@ -59,7 +68,7 @@ export function verifyTarget(root, github, scopes, execute = run) {
   function api(endpoint, args = [], body) {
     const result = gh(["api", "--hostname", host, endpoint, ...args,
       ...(body ? ["--input", "-"] : [])], body ? JSON.stringify(body) : undefined);
-    return result ? JSON.parse(result) : null;
+    return result ? parseResponse(result) : null;
   }
   function list(path) {
     const pages = api(`repos/${repo}/${path}`, ["--paginate", "--slurp"]);
@@ -74,7 +83,10 @@ export function verifyTarget(root, github, scopes, execute = run) {
   function graphql(query, variables) {
     const response = api("graphql", [], { query, variables });
     if (!response?.data || response.errors?.length) {
-      throw new Error(response?.errors?.[0]?.message ?? "Missing GraphQL response data.");
+      if (response?.errors?.some(error => error.type === "FORBIDDEN")) {
+        throw problem("GITHUB_PERMISSION_DENIED", "GitHub denied access to the requested resource.");
+      }
+      throw problem("RESPONSE_INVALID", "Missing or incomplete GitHub GraphQL response data.");
     }
     return response.data;
   }

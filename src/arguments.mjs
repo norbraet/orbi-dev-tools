@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import { validateBranch } from "./config-validation.mjs";
+import { problem } from "./diagnostics.mjs";
 
 export function parseOptions(args, options, allowPositionals = false) {
   const parsed = parseArgs({ args, options, allowPositionals, tokens: true });
@@ -7,10 +8,10 @@ export function parseOptions(args, options, allowPositionals = false) {
   for (const token of parsed.tokens) {
     if (token.kind !== "option") continue;
     if (token.value !== undefined && !token.value.trim()) {
-      throw new Error(`${token.rawName} requires a nonempty value.`);
+      throw problem("USAGE_INVALID", `${token.rawName} requires a nonempty value.`);
     }
     if (seen.has(token.name) && !options[token.name].multiple) {
-      throw new Error(`Specify --${token.name} only once.`);
+      throw problem("USAGE_INVALID", `Specify --${token.name} only once.`);
     }
     seen.add(token.name);
   }

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "command": "bootstrap-github",
+  "mode": "apply",
+  "status": "blocked",
+  "target": null,
+  "result": null,
+  "warnings": [],
+  "errors": [
+    {
+      "code": "APPROVAL_REQUIRED",
+      "message": "Choose --dry-run or --apply explicitly.",
+      "remedy": "Preview with --dry-run or explicitly authorize execution with --apply.",
+      "retryable": false
+    }
+  ]
+}

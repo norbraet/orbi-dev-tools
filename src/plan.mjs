@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { problem } from "./diagnostics.mjs";
 
 // Only report is public data. Keep snapshots and write callbacks out of output.
 export function createPlan(discover) {
@@ -23,8 +24,15 @@ export function createPlan(discover) {
       if (apply) writes.push({ operation, apply });
       return id;
     }
-    const { target, scopes, state } = discover(add);
-    return { report: { target, scopes, operations }, snapshot: structuredClone([state, snapshots]), writes };
+    let discovered;
+    try {
+      discovered = discover(add);
+    } catch (error) {
+      if (operations.length) error.discovered = operations;
+      throw error;
+    }
+    const { target, root, scopes, state } = discovered;
+    return { report: { target, root, scopes, operations }, snapshot: structuredClone([state, snapshots]), writes };
   }
 
   const { report, snapshot } = collect();
@@ -35,7 +43,7 @@ export function createPlan(discover) {
     verify() {
       const current = collect();
       if (!isDeepStrictEqual(report, current.report) || !isDeepStrictEqual(snapshot, current.snapshot)) {
-        throw new Error("Target or resource state changed. Run a new preview before applying.");
+        throw problem("PLAN_CHANGED", "Target or resource state changed. Run a new preview before applying.");
       }
       return current.writes;
     },

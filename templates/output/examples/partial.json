@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "command": "bootstrap-github",
+  "mode": "apply",
+  "status": "partial",
+  "target": {
+    "repository": "github.com/example/demo"
+  },
+  "result": {
+    "scopes": [
+      "labels"
+    ],
+    "operations": [
+      {
+        "id": "labels:1",
+        "scope": "labels",
+        "action": "create",
+        "resource": "bug",
+        "dependsOn": []
+      },
+      {
+        "id": "labels:2",
+        "scope": "labels",
+        "action": "create",
+        "resource": "docs",
+        "dependsOn": []
+      },
+      {
+        "id": "labels:3",
+        "scope": "labels",
+        "action": "create",
+        "resource": "tests",
+        "dependsOn": []
+      }
+    ],
+    "completed": [
+      "labels:1"
+    ],
+    "failed": "labels:2",
+    "pending": [
+      "labels:3"
+    ]
+  },
+  "warnings": [],
+  "errors": [
+    {
+      "code": "SUBPROCESS_TIMEOUT",
+      "message": "gh timed out.",
+      "remedy": "Check the target state before retrying with a fresh preview.",
+      "retryable": true
+    }
+  ]
+}

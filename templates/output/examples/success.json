@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "command": "config validate",
+  "mode": "read",
+  "status": "success",
+  "target": {
+    "repository": "github.com/example/demo"
+  },
+  "result": {
+    "valid": true,
+    "configVersion": 1,
+    "profile": "solo",
+    "strategy": "promotion"
+  },
+  "warnings": [],
+  "errors": []
+}

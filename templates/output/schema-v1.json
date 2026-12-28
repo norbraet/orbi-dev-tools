@@ -1,0 +1,238 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Orbi CLI output v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "command", "mode", "status", "target", "result", "warnings", "errors"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "command": {
+      "enum": [
+        "config validate",
+        "config show",
+        "preview-pr",
+        "capabilities",
+        "init-github",
+        "bootstrap-github",
+        null
+      ]
+    },
+    "mode": {"enum": ["read", "preview", "apply", null]},
+    "status": {"enum": ["success", "partial", "blocked", "failure"]},
+    "target": {"$ref": "#/definitions/target"},
+    "result": {"type": ["object", "null"]},
+    "warnings": {"type": "array", "items": {"$ref": "#/definitions/warning"}},
+    "errors": {"type": "array", "items": {"$ref": "#/definitions/error"}}
+  },
+  "if": {"properties": {"status": {"const": "success"}}},
+  "then": {
+    "properties": {"errors": {"type": "array", "maxItems": 0}},
+    "oneOf": [
+      {
+        "properties": {
+          "command": {"const": "config validate"},
+          "mode": {"const": "read"},
+          "result": {"$ref": "#/definitions/config"}
+        }
+      },
+      {
+        "properties": {
+          "command": {"const": "config show"},
+          "mode": {"const": "read"},
+          "result": {"$ref": "#/definitions/settings"}
+        }
+      },
+      {
+        "properties": {
+          "command": {"const": "preview-pr"},
+          "mode": {"const": "preview"},
+          "result": {"$ref": "#/definitions/pr"}
+        }
+      },
+      {
+        "properties": {
+          "command": {"const": "capabilities"},
+          "mode": {"const": "read"},
+          "result": {"$ref": "#/definitions/capabilities"}
+        }
+      },
+      {
+        "properties": {
+          "command": {"const": "init-github"},
+          "mode": {"enum": ["preview", "apply"]},
+          "result": {"$ref": "#/definitions/plan"}
+        }
+      },
+      {
+        "properties": {
+          "command": {"const": "bootstrap-github"},
+          "mode": {"enum": ["preview", "apply"]},
+          "result": {"$ref": "#/definitions/plan"}
+        }
+      }
+    ]
+  },
+  "else": {
+    "properties": {
+      "errors": {"type": "array", "minItems": 1},
+      "result": {"anyOf": [{"type": "null"}, {"$ref": "#/definitions/plan"}, {"$ref": "#/definitions/discovery"}]}
+    }
+  },
+  "definitions": {
+    "warning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {"code": {"type": "string"}, "message": {"type": "string"}}
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "remedy", "retryable"],
+      "properties": {
+        "code": {
+          "enum": [
+            "COMMAND_UNSUPPORTED",
+            "OUTPUT_VERSION_UNSUPPORTED",
+            "USAGE_INVALID",
+            "CONFIG_INVALID",
+            "CONFIG_VERSION_UNSUPPORTED",
+            "TOOL_NOT_FOUND",
+            "AUTH_REQUIRED",
+            "GITHUB_PERMISSION_DENIED",
+            "INPUT_REQUIRED",
+            "APPROVAL_REQUIRED",
+            "PLAN_CONFLICT",
+            "PLAN_CHANGED",
+            "GIT_DETACHED_HEAD",
+            "GIT_BRANCH_MISSING",
+            "PR_TEMPLATE_MISSING",
+            "SUBPROCESS_TIMEOUT",
+            "SUBPROCESS_FAILED",
+            "RESPONSE_INVALID",
+            "EXECUTION_FAILED"
+          ]
+        },
+        "message": {"type": "string"},
+        "field": {"type": "string"},
+        "remedy": {"type": "string"},
+        "retryable": {"type": "boolean"}
+      }
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "scope", "action", "resource", "dependsOn"],
+      "properties": {
+        "id": {"type": "string"},
+        "scope": {"type": "string"},
+        "action": {"enum": ["create", "update", "preserve", "skip", "conflict", "manual"]},
+        "resource": {"type": "string"},
+        "reason": {"type": "string"},
+        "dependsOn": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "target": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {"repository": {"type": "string"}, "root": {"type": "string"}}
+        },
+        {"type": "null"}
+      ]
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scopes", "operations", "completed", "failed", "pending"],
+      "properties": {
+        "scopes": {"type": "array", "items": {"type": "string"}},
+        "operations": {"type": "array", "items": {"$ref": "#/definitions/operation"}},
+        "completed": {"type": "array", "items": {"type": "string"}},
+        "failed": {"type": ["string", "null"]},
+        "pending": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "discovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["operations", "discoveryIncomplete", "completed"],
+      "properties": {
+        "operations": {"type": "array", "items": {"$ref": "#/definitions/operation"}},
+        "discoveryIncomplete": {"const": true},
+        "completed": {"type": "array", "items": {"type": "string"}, "maxItems": 0}
+      }
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["valid", "configVersion", "profile", "strategy"],
+      "properties": {
+        "valid": {"const": true},
+        "configVersion": {"enum": [1, null]},
+        "profile": {"type": ["string", "null"]},
+        "strategy": {"type": "string"}
+      }
+    },
+    "pr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["head", "base", "range", "references", "title", "body", "draft"],
+      "properties": {
+        "head": {"type": "string"},
+        "base": {"type": "string"},
+        "range": {"type": "string"},
+        "references": {"type": "array", "items": {"type": "string"}},
+        "title": {"type": "string"},
+        "body": {"type": "string"},
+        "draft": {"type": "boolean"}
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cliVersion", "outputVersions", "commands"],
+      "properties": {
+        "cliVersion": {"type": "string"},
+        "outputVersions": {"type": "array", "items": {"type": "integer"}},
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "modes", "json", "nonInteractive"],
+            "properties": {
+              "name": {"type": "string"},
+              "modes": {"type": "array", "items": {"enum": ["read", "apply", "preview"]}},
+              "json": {"type": "boolean"},
+              "nonInteractive": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["valid", "configVersion", "profile", "strategy", "settings", "effects"],
+      "properties": {
+        "valid": {"const": true},
+        "configVersion": {"enum": [1, null]},
+        "profile": {"type": ["string", "null"]},
+        "strategy": {"type": "string"},
+        "settings": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["value", "origin"],
+            "properties": {"value": {}, "origin": {"type": "string"}}
+          }
+        },
+        "effects": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

@@ -3,6 +3,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseOptions } from "./arguments.mjs";
 import { includesTemplate } from "./capabilities.mjs";
+import { problem } from "./diagnostics.mjs";
 import { loadConfig } from "./config.mjs";
 import { renderProject } from "./github-project.mjs";
 import { describeStalePolicy, renderStaleLabels, renderStaleWorkflow, staleLabel } from "./github-stale.mjs";
@@ -71,7 +72,7 @@ function planFile(add, root, name, content, force, detail) {
       apply() {
         const current = inspect(root, name);
         if (before ? !current || !before.equals(current) : current !== null) {
-          throw new Error("File changed after planning");
+          throw problem("PLAN_CHANGED", "File changed after planning");
         }
         const path = join(root, name);
         mkdirSync(dirname(path), { recursive: true });
@@ -136,11 +137,11 @@ export function planInitialization({ cwd = process.cwd(), force = false } = {}) 
         });
       }
     }
-    return { target: `${host}/${owner}/${repositoryName} (${root})`, scopes: ["local"] };
+    return { target: `${host}/${owner}/${repositoryName}`, root, scopes: ["local"] };
   });
 }
 
-export async function initializeGitHub(args) {
+export async function initializeGitHub(args, options = {}, executePlan = runPlan) {
   const { values } = parseOptions(args, { force: { type: "boolean" }, "dry-run": { type: "boolean" } });
-  return runPlan(planInitialization({ force: values.force }), values["dry-run"]);
+  return executePlan(planInitialization({ ...options, force: values.force }), values["dry-run"]);
 }

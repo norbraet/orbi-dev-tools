@@ -150,6 +150,14 @@ try {
   assert.equal(template.github.stale.enabled, false);
 
   assert.match(cli(["--help"]), /Usage:.*orbi-dev-tools/);
+  const outputSchema = consumerRequire("@norbraet/orbi-dev-tools/templates/output/schema-v1.json");
+  const discovery = JSON.parse(cli(["capabilities", "--json"]));
+  assert.equal(discovery.schemaVersion, outputSchema.properties.schemaVersion.const);
+  assert.equal(discovery.result.cliVersion, manifest.version);
+  for (const name of ["success", "failure", "partial", "blocked", "denied", "preserved"]) {
+    const sample = consumerRequire(`@norbraet/orbi-dev-tools/templates/output/examples/${name}.json`);
+    assert.equal(sample.schemaVersion, discovery.schemaVersion);
+  }
   cli(["validate-commit-message", "--message", "feat(1): verify packaged CLI"]);
   const schema = consumerRequire("@norbraet/orbi-dev-tools/templates/config/schema-v1.json");
   assert.equal(schema.properties.schemaVersion.const, 1);
@@ -165,6 +173,7 @@ try {
     const example = readFileSync(join(installed, "templates/config", profile + ".json"), "utf8");
     writeFileSync(configPath, example);
     assert.match(cli(["config", "validate"]), new RegExp("profile " + profile));
+    assert.equal(JSON.parse(cli(["config", "validate", "--json"])).result.profile, profile);
     assert.match(cli(["config", "show"]), /branches.strategy = .*\((profile|project)\)/);
     assert.equal(existsSync(join(consumer, ".github")), false);
   }

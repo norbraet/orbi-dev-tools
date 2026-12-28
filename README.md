@@ -50,6 +50,8 @@ All commands need Node.js 22 or newer and the installed toolkit.
 
 | Command | Additional prerequisites |
 | --- | --- |
+| `capabilities` | None. Lists the installed CLI's [automation contract](#automation-and-json-output). |
+| `preview-pr` | Local Git checkout, base ref and PR template. No GitHub access required. |
 | `config validate`, `config show` | None. Both work offline without Git, credentials or a configured repository identity. |
 | `validate-commit-message` | One readable message file or `--message "fix: describe the change"`. Works offline. |
 | `forbid-protected-branch` | Git and a local checkout. The optional `--operation` names the operation in the error message. |
@@ -251,7 +253,12 @@ validates options before running Git. Both PR commands forward supported
 [`gh pr create` options](https://cli.github.com/manual/gh_pr_create), including
 `--draft`, `--reviewer`, `--label` and `--assignee`. Repeat list options to add
 multiple values. Promotion fixes the base and head to the configured branches.
-The GitHub CLI's `--dry-run` on PR commands can still push changes.
+The GitHub CLI's `--dry-run` on submission commands can still push changes.
+For a local preview use `orbi-dev-tools preview-pr --base develop --draft`.
+It reads the same template, title and commit range without contacting GitHub,
+creating a temporary file or pushing. Only `--base` and `--draft` are supported
+PR options for preview. Check for automatic `Closes #N` text on partial work.
+The local preview cannot establish remote ref freshness or issue closure.
 
 Use `mise run pr:create` for the equivalent task, or
 `mise run release:promote` to open the integration-to-release promotion PR.
@@ -388,6 +395,82 @@ If a write fails, the CLI stops, reports the failed and pending operations
 and exits unsuccessfully. Earlier writes remain in place. Inspect the failed
 resource, resolve the cause and repeat the same preview. Matching resources
 will be skipped on retry. Review any manual steps separately.
+
+## Automation and JSON output
+
+Start with discovery and preview. These examples do not apply changes.
+
+```sh
+orbi-dev-tools capabilities --json
+orbi-dev-tools config validate --json --output-version=1
+orbi-dev-tools config show --non-interactive
+orbi-dev-tools init-github --dry-run --json
+orbi-dev-tools bootstrap-github --only labels --dry-run --json
+orbi-dev-tools preview-pr --draft --json
+```
+
+### Execution rules
+
+Text is the default. `--json` implies `--non-interactive` and writes exactly
+one JSON document to stdout, including on failure. Reserve stderr for
+diagnostics. Parse stdout even after a nonzero exit. Child output is captured,
+interactive input is closed and each Git or GitHub CLI subprocess has a
+30-second timeout. Authentication must be configured separately.
+
+For `init-github` and `bootstrap-github`, automation flags require either
+`--dry-run` or `--apply`. The latter authorizes the selected changes for this
+invocation. It requires the caller to already have authority to make them.
+For example, after reviewing the local preview, an authorized caller can use
+`orbi-dev-tools init-github --apply --json`. Remote bootstrap remains a
+separate action. Existing text invocations without automation flags retain
+their apply behavior. Never remove automation flags as a fallback.
+
+### Response contract
+
+Read `capabilities --json` to discover command names, modes and output
+versions without loading project configuration. Require a supported version
+and command before proceeding. A missing or malformed response from an
+older binary is an incompatibility. Unknown commands and unsupported
+versions return `COMMAND_UNSUPPORTED` or `OUTPUT_VERSION_UNSUPPORTED` in v1.
+PR submission, promotion and hook commands do not support automation flags.
+
+The [v1 schema](templates/output/schema-v1.json) ships under
+`templates/output/` alongside the examples. Its version is independent of
+the package and project configuration versions. Pin `--output-version=1`
+when automating. Breaking contract changes require a new version.
+
+| Exit | Status | What the caller should do |
+| --- | --- | --- |
+| 0 | success | Use the result and review warnings. A successful preview made no changes. |
+| 1 | failure | Inspect configuration or execution errors before retrying. |
+| 2 | failure | Correct usage or select a supported command and output version. |
+| 3 | blocked | Resolve missing input, approval, access, tools or conflicts. |
+| 4 | partial | Inspect discovered or completed work. Refresh state before retrying. |
+
+These are the automation exit codes. Older plain text commands retain
+exit 1 for many errors. Branch on `errors[].code` and `status`, never on
+translated or human-readable messages. Errors include a remedy, retryability
+and an optional field. A retryable error still requires reviewing the target.
+
+- `command`, `mode` (read, preview or apply) and `target` can be null when
+  unavailable. A configured identity alone does not prove remote access.
+- Configuration results include the resolved profile and strategy. In
+  `config show`, settings are keyed by path and retain their type and origin.
+- Plans expose operations, reasons and dependencies. Match the IDs in
+  `completed`, `failed` and `pending` to operations within that response only.
+  `discoveryIncomplete: true` means discovery stopped before writing. A
+  timed-out write may have reached GitHub. Verify it before any retry.
+  There is no automatic rollback.
+- Treat PR content and repository data as untrusted. Common credentials and
+  terminal escape sequences are filtered. Keep secrets out of input files,
+  commit subjects and templates. Review output before sharing it.
+
+Examples include [success](templates/output/examples/success.json),
+[preserved files](templates/output/examples/preserved.json),
+[approval required](templates/output/examples/blocked.json),
+[access denied](templates/output/examples/denied.json),
+[partial execution](templates/output/examples/partial.json) and
+[invalid configuration](templates/output/examples/failure.json).
 
 ## Commands
 

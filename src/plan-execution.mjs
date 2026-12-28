@@ -25,12 +25,15 @@ export function applyPlan(plan) {
       throw Object.assign(new Error(message, { cause }), { completed, failed: operation, pending });
     }
     completed.push(operation);
-    console.log(`COMPLETED [${operation.scope}] ${operation.resource}`);
   }
   return completed;
 }
 
 export function runPlan(plan, preview) {
   printPlan(plan.report, preview);
-  if (!preview) return applyPlan(plan);
+  if (!preview) {
+    const completed = applyPlan(plan);
+    for (const op of completed) console.log(`COMPLETED [${op.scope}] ${op.resource}`);
+    return completed;
+  }
 }

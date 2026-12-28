@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { validateBranch, validateConfig } from "./config-validation.mjs";
 import { defaultProfile, validateStructure, validateScopes } from "./config-schema.mjs";
 import { validateCapabilities } from "./capabilities.mjs";
+import { problem } from "./diagnostics.mjs";
 
 export const defaultConfig = Object.freeze({
   branches: {
@@ -104,12 +105,22 @@ function resolveSettings(project, options) {
   validateConfig(config, options);
   if (version) validateCapabilities(config);
   if (options.selected !== undefined) {
-    validateScopes(options.selected, "--only");
+    try {
+      validateScopes(options.selected, "--only");
+    } catch (error) {
+      throw problem("USAGE_INVALID", error.message, "--only");
+    }
     config.github.bootstrap = [...options.selected];
     origins["github.bootstrap"] = "flag --only";
     if (version) validateCapabilities(config);
   }
-  if (options.base !== undefined) validateBranch("--base", options.base);
+  if (options.base !== undefined) {
+    try {
+      validateBranch("--base", options.base);
+    } catch (error) {
+      throw problem("USAGE_INVALID", error.message, "--base");
+    }
+  }
   return { config, origins, base: options.base ?? config.branches.integration };
 }
 
@@ -128,18 +139,22 @@ export function loadConfig(startDirectory = process.cwd(), options = {}) {
         override = JSON.parse(readFileSync(file, "utf8"));
       } catch (error) {
         const reason = error instanceof SyntaxError ? "invalid JSON, check the file syntax" : error.message;
-        throw new Error(`Cannot read ${file}: ${reason}`, { cause: error });
+        throw problem("CONFIG_INVALID", `Cannot read ${file}: ${reason}`);
       }
       try {
         return { root: directory, ...resolveSettings(override, options) };
       } catch (error) {
-        throw new Error(`${file}: ${error.message}`, { cause: error });
+        if (error.publicCode) throw error;
+        const field = /^Invalid ([\w.[\]-]+):/.exec(error.message)?.[1];
+        const code = field === "schemaVersion" && override?.schemaVersion !== undefined
+          ? "CONFIG_VERSION_UNSUPPORTED" : "CONFIG_INVALID";
+        throw problem(code, `${file}: ${error.message}`, field);
       }
     }
     const parent = dirname(directory);
     if (parent === directory) {
       if (options.requireRepository) {
-        throw new Error(
+        throw problem("INPUT_REQUIRED",
           `Create ${resolve(start, ".orbi-dev-tools.json")} with github.owner and github.repositoryName before running this command.`,
         );
       }
