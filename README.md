@@ -103,6 +103,7 @@ keys, explicit `null`, blank strings and duplicate list entries are rejected.
 | `pullRequests.requireIssueBranchPrefix` | `true` | Boolean |
 | `github.host` | `github.com` | GitHub hostname without a protocol, port or path |
 | `github.bootstrap` | `["labels"]` | Nonempty array of unique [scope names](#bootstrap-scopes) |
+| `github.stale` | Disabled | Optional [inactivity management](#optional-inactivity-management) for issues and pull requests. |
 | `github.owner` | Unset | Login without `@`, required for generation and bootstrap |
 | `github.repositoryName` | Unset | Repository name without an owner or URL, required for generation and bootstrap |
 | `github.projectName` | `Project Delivery` during generation | Nonempty single-line string without surrounding whitespace. Titles such as `Team: Platform #1` are escaped automatically. |
@@ -172,8 +173,81 @@ paths. Files that already match are left untouched, even with `--force`.
 
 The baseline includes issue forms, PR template, CODEOWNERS, Dependabot, label
 definitions, milestone and project definitions, labeler configuration, and CI,
-PR-title, release-please, labeler, and stale workflows. Add application- and
+PR-title, release-please and labeler workflows. Add application- and
 language-specific checks, labels, and ownership paths locally afterwards.
+
+### Optional inactivity management
+
+**Scaffolding.** By default, `init-github` omits the inactivity workflow and
+its label. To opt in, merge the following settings into your existing
+`.orbi-dev-tools.json`. Setting just `github.stale.enabled` to `true` uses
+the same defaults as this example.
+
+```json
+{
+  "github": {
+    "stale": {
+      "enabled": true,
+      "issues": { "daysBeforeStale": 90, "daysBeforeClose": -1, "notify": true },
+      "pullRequests": { "daysBeforeStale": 30, "daysBeforeClose": -1, "notify": true },
+      "exemptLabels": ["priority: critical", "status: blocked", "status: in-progress"]
+    }
+  }
+}
+```
+
+**Automation.** The generated `.github/workflows/stale.yml` runs
+[actions/stale](https://github.com/actions/stale/blob/v10/README.md) on Mondays
+at 06:30 UTC or by manual dispatch. The first run can mark existing inactive
+items. It adds `attention: stale` separately from lifecycle labels such as
+`status: needs-triage`. Renewed activity clears the attention marker on a
+subsequent run. The workflow requests write access to issues and pull requests.
+
+| Per-type setting | Behavior |
+| --- | --- |
+| `daysBeforeStale` | Positive whole days of inactivity before marking. Use `-1` to disable marking for this type and leave closure disabled. |
+| `daysBeforeClose` | `-1` keeps items open. A positive integer opts this type into closure after that many additional inactive days following the stale marker. |
+| `notify` | Set to `false` to suppress automated comments for this type. Labeling and any explicitly enabled closure still apply. |
+
+For example, set only `pullRequests.daysBeforeClose` to `14` to opt PRs
+into closure while leaving issues open. A scheduled run may occur after the
+threshold. The shared `exemptLabels` list replaces the defaults for both
+types. Use unique, nonempty literal label names without commas or workflow
+expressions. An empty list removes all label exemptions.
+
+**Diagnostics.** Use `init-github --dry-run` to review local files. It does
+not inspect open issues or predict which PRs will close. A read-only backlog
+report is planned separately in [#33](https://github.com/norbraet/orbi-dev-tools/issues/33).
+
+#### Enable or migrate safely
+
+1. If an older workflow is running, pause it in GitHub Actions first. Review
+   any other scheduled jobs. Never bulk-convert `status: needs-triage` into
+   `attention: stale`. Triage alone says nothing about inactivity.
+2. Set `github.stale.enabled` and run `orbi-dev-tools init-github --dry-run`,
+   then `orbi-dev-tools init-github`. Existing files are preserved. For a
+   customized workflow, generate a fresh copy in a disposable directory with
+   the same configuration and merge the desired settings by hand. A forced
+   run can replace **all** differing template files.
+3. Check `github.labelsFile`. If your preserved or custom labels file lacks
+   the marker, add this entry under its existing `labels` list.
+
+   ```yaml
+   - name: "attention: stale"
+     color: "D8C8A8"
+     description: "Inactive work that needs a fresh review"
+   ```
+
+4. Preview `orbi-dev-tools bootstrap-github --only labels --dry-run`. Review
+   all proposed label changes and omit `--dry-run` to sync, or create just the
+   marker manually. Local generation never syncs live GitHub labels.
+5. Review the rendered issue and PR settings, commit the files and enable
+   the workflow when ready. Changes to the JSON configuration alone do not
+   update committed workflows.
+
+**Turning generation off does not stop an existing GitHub workflow.**
+When disabled, even `init-github --force` leaves the workflow file alone.
+Disable it in GitHub Actions or remove it in a reviewed change.
 
 ### Preview and apply
 
