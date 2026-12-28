@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 
@@ -126,6 +126,11 @@ try {
     "templates/orbi-dev-tools.json",
     "templates/github/workflows/ci.yml",
     "templates/github/labels.yml",
+    "templates/github/milestones.yml",
+    "templates/github/project.yml",
+    "src/github-yaml.mjs",
+    "src/github-milestones.mjs",
+    "src/github-project.mjs",
   ]) {
     assert.ok(
       existsSync(join(installed, asset)),
@@ -144,15 +149,15 @@ try {
       github: {
         owner: "example-owner",
         repositoryName: "example-repository",
-        projectName: "Smoke Delivery",
+        projectName: "Team: Platform #1",
       },
     }),
   );
   cli(["init-github"]);
-  assert.match(
-    readFileSync(join(consumer, ".github/project.yml"), "utf8"),
-    /title: Smoke Delivery/,
-  );
+  const { readProject } = await import(pathToFileURL(join(installed, "src/github-project.mjs")));
+  const { readMilestones } = await import(pathToFileURL(join(installed, "src/github-milestones.mjs")));
+  assert.equal(readProject(join(consumer, ".github/project.yml")).title, "Team: Platform #1");
+  assert.equal(readMilestones(join(consumer, ".github/milestones.yml")).length, 3);
   assert.match(
     readFileSync(join(consumer, ".github/workflows/ci.yml"), "utf8"),
     /branches: \["stable", "next"\]/,

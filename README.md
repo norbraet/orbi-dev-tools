@@ -105,7 +105,7 @@ keys, explicit `null`, blank strings and duplicate list entries are rejected.
 | `github.bootstrap` | `["labels"]` | Nonempty array of unique [scope names](#bootstrap-scopes) |
 | `github.owner` | Unset | Login without `@`, required for generation and bootstrap |
 | `github.repositoryName` | Unset | Repository name without an owner or URL, required for generation and bootstrap |
-| `github.projectName` | `Project Delivery` during generation | Single-line plain YAML title. Avoid a colon followed by whitespace or a trailing colon, and avoid YAML comments. |
+| `github.projectName` | `Project Delivery` during generation | Nonempty single-line string without surrounding whitespace. Titles such as `Team: Platform #1` are escaped automatically. |
 | `github.labelsFile` | `.github/labels.yml` | Relative file path |
 | `github.milestonesFile` | `.github/milestones.yml` | Relative file path |
 | `github.projectFile` | `.github/project.yml` | Relative file path |
@@ -263,18 +263,64 @@ preview before retrying.
 
 ### Resource definitions
 
-Labels are parsed with the package's runtime `yaml` dependency, so multiline,
-inline, and block YAML mappings are supported. The configured labels file must
+Bootstrap reads the selected YAML files before contacting GitHub. A malformed
+file, unsupported key or duplicate identity stops the run before any changes.
+Unselected files are ignored. Use block or inline collections and quote values
+such as `"Team: Platform #1"`, `"true"` or `"123"` to keep them as strings.
+
+#### Labels
+
+The configured labels file must
 contain a `labels` array; each entry needs a nonempty string `name`, a quoted
 six-digit hexadecimal `color` (without `#`), and a string `description`.
 Use `labels: []` to skip labels intentionally. Invalid definitions stop bootstrap
 before any GitHub changes. Preview lists the selected labels.
 
-Milestones and Projects use the YAML structure in the shipped templates.
-A milestone may specify a `previous_title` for renaming. Project fields are
-created when missing and existing field options are preserved. Configure
-views and built-in workflows manually. Bootstrap checks all visible pages for duplicate titles,
-existing fields and repository links before applying changes.
+#### Milestones
+
+Each entry in `milestones.yml` requires a nonempty string `title` and
+`description`. Use `previous_title` to rename an existing milestone. Each
+current or previous title must be unique across the file. If both titles
+already exist on GitHub, bootstrap stops. Use `milestones: []` to skip all
+milestones without deleting anything.
+
+```yaml
+milestones:
+  - title: First release
+    previous_title: "Phase: #1"
+    description: Ship the first usable version.
+```
+
+#### Projects
+
+The Project file requires nonempty strings for `title`, `description` and
+`readme`, plus a `fields` mapping. Use `|-` for a multiline README without a
+final newline or `|` to retain one.
+
+```yaml
+title: "Team: Platform #1"
+description: Delivery tracking
+readme: |-
+  Choose a milestone.
+  Add acceptance criteria before starting work.
+fields:
+  priority: [High, Medium, Low]
+  area: []
+views: [Create a board grouped by priority.]
+workflows: [Archive completed issues.]
+```
+
+Supported fields are `delivery_status`, `priority`, `effort` and `area`.
+Bootstrap creates missing fields with unique, nonempty string options in
+the listed order. An empty list skips that field. Use `fields: {}` to skip
+all field creation. Existing field options are preserved.
+
+Optional `views` and `workflows` lists contain manual instructions for
+maintainers. Bootstrap validates these strings and leaves setup to you.
+It checks all visible pages for duplicate Project titles, existing fields
+and repository links before applying changes.
+
+#### Rulesets
 
 The default branch ruleset requires `Quality checks` and `conventional-title`,
 matching the generated CI and PR-title workflows. If you rename those jobs or
