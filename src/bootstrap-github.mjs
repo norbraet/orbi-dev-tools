@@ -1,6 +1,5 @@
 import { resolve } from "node:path";
 import { parseOptions } from "./arguments.mjs";
-import { validateScopes } from "./bootstrap-options.mjs";
 import { preparePolicies } from "./bootstrap-policies.mjs";
 import { prepareProject } from "./bootstrap-project.mjs";
 import { loadConfig } from "./config.mjs";
@@ -71,11 +70,11 @@ export function planBootstrap({ cwd = process.cwd(), execute, selected } = {}) {
   if (process.env.ORBI_DEV_TOOLS_REQUIRED_STATUS_CHECKS !== undefined) {
     throw new Error("Unset ORBI_DEV_TOOLS_REQUIRED_STATUS_CHECKS. Manage required checks in GitHub Settings → Rules.");
   }
-  if (selected) validateScopes(selected, "--only");
   return createPlan(add => {
-    const { config, root } = loadConfig(cwd, { requireRepository: true });
+    const { config, root } = loadConfig(cwd, { requireRepository: true, selected });
     const { github } = config;
-    const scopes = new Set(selected ?? github.bootstrap);
+    const scopes = new Set(github.bootstrap);
+    if (!scopes.size) throw new Error("No bootstrap scopes selected. Specify --only or set github.bootstrap.");
     const labels = scopes.has("labels") && readLabels(resolve(root, github.labelsFile));
     const milestones = scopes.has("milestones") && readMilestones(resolve(root, github.milestonesFile));
     const project = scopes.has("project") && readProject(resolve(root, github.projectFile), { includeManual: true });

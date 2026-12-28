@@ -58,19 +58,16 @@ export function validateFields(field, value, defaults) {
         invalid(location, "remove this setting and any rulesets scope from github.bootstrap. " +
           "Manage required checks in GitHub Settings → Rules");
       }
-      invalid(location, `unknown setting, choose from ${Object.keys(defaults).join(", ")}`);
+      invalid(location, `unknown setting, remove it or choose from ${Object.keys(defaults).join(", ")}`);
     }
   }
 }
 
-export function resolveStale(settings, defaults) {
-  validateFields("github.stale", settings, defaults);
-  const stale = { ...defaults, ...settings };
+function validateStale(stale) {
   if (typeof stale.enabled !== "boolean") invalid("github.stale.enabled", "use true or false");
   for (const key of ["issues", "pullRequests"]) {
     const path = "github.stale." + key;
-    validateFields(path, stale[key], defaults[key]);
-    const policy = { ...defaults[key], ...stale[key] };
+    const policy = stale[key];
     for (const field of ["daysBeforeStale", "daysBeforeClose"]) {
       const days = policy[field];
       if (!Number.isSafeInteger(days) || (days !== -1 && days < 1)) {
@@ -81,7 +78,6 @@ export function resolveStale(settings, defaults) {
       invalid(path + ".daysBeforeClose", "disable closure when inactivity tracking is off");
     }
     if (typeof policy.notify !== "boolean") invalid(path + ".notify", "use true or false");
-    stale[key] = policy;
   }
   const names = new Set();
   list("github.stale.exemptLabels", stale.exemptLabels, (path, label) => {
@@ -94,20 +90,21 @@ export function resolveStale(settings, defaults) {
     if (name === "attention: stale") invalid(path, "do not exempt the inactivity marker");
     names.add(name);
   });
-  return stale;
 }
 
-function validateBranches({ integration, release, protected: protectedBranches }) {
-  validateBranch("branches.integration", integration);
+function validateBranches({ integration, release, protected: protectedBranches, strategy }) {
   validateBranch("branches.release", release);
-  if (integration === release || integration.startsWith(`${release}/`) || release.startsWith(`${integration}/`)) {
+  validateBranch("branches.integration", integration);
+  if (strategy !== "single" &&
+      (integration === release || integration.startsWith(`${release}/`) || release.startsWith(`${integration}/`))) {
     invalid("branches.integration", "choose distinct, non-overlapping names for branches.integration and branches.release");
   }
   list("branches.protected", protectedBranches, validateBranch);
 }
 
-export function validateConfig({ branches, commits, pullRequests, github }, { requireRepository = false } = {}) {
+export function validateConfig({ branches, commits, pullRequests, github, schemaVersion }, { requireRepository = false } = {}) {
   validateBranches(branches);
+  validateStale(github.stale);
   list("commits.allowedTypes", commits.allowedTypes, (field, value) => {
     text(field, value);
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/.test(value)) {
@@ -123,7 +120,9 @@ export function validateConfig({ branches, commits, pullRequests, github }, { re
   for (const key of ["labelsFile", "milestonesFile", "projectFile"]) {
     filePath(`github.${key}`, github[key]);
   }
-  validateScopes(github.bootstrap);
+  if (!(schemaVersion === 1 && Array.isArray(github.bootstrap) && github.bootstrap.length === 0)) {
+    validateScopes(github.bootstrap);
+  }
   text("github.host", github.host);
   if (github.host.length > 253 || github.host.split(".").some(
     part => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part),

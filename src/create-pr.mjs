@@ -11,8 +11,7 @@ import { run } from "./command.mjs";
 
 export async function createPullRequest(arguments_) {
   const { base: requestedBase, forwarded } = parsePullRequestOptions(arguments_);
-  const { config, root } = loadConfig();
-  const base = requestedBase ?? config.branches.integration;
+  const { config, root, base } = loadConfig(process.cwd(), { base: requestedBase });
   const branch = run("git", ["branch", "--show-current"], {
     cwd: root,
     capture: true,

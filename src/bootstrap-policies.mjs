@@ -1,7 +1,8 @@
-function prepareBranches(client, { integration, release }, scopes, add) {
+function prepareBranches(client, { integration, release, strategy }, scopes, add) {
   const branches = client.list("branches?per_page=100");
   const dependsOn = [];
   if (!branches.some(branch => branch.name === integration)) {
+    if (strategy === "single") throw new Error(`Missing release branch ${release}. Verify branches.release on the target.`);
     if (!scopes.has("branches")) {
       throw new Error(`Missing branch ${integration}. Select branches to create it first.`);
     }

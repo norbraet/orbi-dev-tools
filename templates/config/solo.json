@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "profile": "solo",
+  "branches": { "strategy": "promotion", "integration": "develop", "release": "main" },
+  "capabilities": { "workflows": ["labeler"] },
+  "github": { "owner": "example", "repositoryName": "demo", "bootstrap": ["labels"] }
+}

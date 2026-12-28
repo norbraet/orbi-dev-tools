@@ -1,5 +1,12 @@
 {
+  "schemaVersion": 1,
+  "profile": "solo",
+  "capabilities": {
+    "githubFiles": true,
+    "workflows": []
+  },
   "branches": {
+    "strategy": "promotion",
     "integration": "develop",
     "release": "main",
     "protected": ["main", "master", "develop"]
@@ -10,7 +17,7 @@
   },
   "github": {
     "host": "github.com",
-    "bootstrap": ["labels"],
+    "bootstrap": [],
     "stale": { "enabled": false },
     "owner": "your-github-user-or-organization",
     "repositoryName": "your-repository-name",

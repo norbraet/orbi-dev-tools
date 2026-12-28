@@ -146,11 +146,20 @@ try {
   assert.ok(existsSync(join(consumer, "node_modules", ".bin", binary)));
   const template = JSON.parse(readFileSync(join(installed, "templates/orbi-dev-tools.json"), "utf8"));
   assert.equal(Object.hasOwn(template.github, "requiredStatusChecks"), false);
-  assert.deepEqual(template.github.bootstrap, ["labels"]);
+  assert.deepEqual(template.github.bootstrap, []);
   assert.equal(template.github.stale.enabled, false);
 
   assert.match(cli(["--help"]), /Usage:.*orbi-dev-tools/);
   cli(["validate-commit-message", "--message", "feat(1): verify packaged CLI"]);
+  const schema = consumerRequire("@norbraet/orbi-dev-tools/templates/config/schema-v1.json");
+  assert.equal(schema.properties.schemaVersion.const, 1);
+  for (const profile of ["minimal", "solo"]) {
+    const example = readFileSync(join(installed, "templates/config", profile + ".json"), "utf8");
+    writeFileSync(join(consumer, ".orbi-dev-tools.json"), example);
+    assert.match(cli(["config", "validate"]), new RegExp("profile " + profile));
+    assert.match(cli(["config", "show"]), /branches.strategy = .*\((profile|project)\)/);
+    assert.equal(existsSync(join(consumer, ".github")), false);
+  }
   writeFileSync(
     join(consumer, ".orbi-dev-tools.json"),
     JSON.stringify({
