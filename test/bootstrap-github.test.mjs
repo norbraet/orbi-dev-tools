@@ -10,17 +10,14 @@ import { bootstrapScopes } from "../src/bootstrap-options.mjs";
 import { renderProject } from "../src/github-project.mjs";
 
 const template = name => readFileSync(new URL(`../templates/github/${name}.yml`, import.meta.url), "utf8");
-const workflowChecks = ["ci", "pr-title"].flatMap(name =>
-  Object.entries(parse(template("workflows/" + name)).jobs).map(([id, job]) => job.name ?? id));
 const repo = "example/repository";
-const ruleset = { name: "Protect main and develop", source: repo, source_type: "Repository", target: "branch", id: 8 };
 const project = { title: "Example Delivery", id: "project-id", viewerCanUpdate: true };
 const connection = (nodes, endCursor = null) => ({ nodes, pageInfo: { hasNextPage: !!endCursor, endCursor } });
 
 function fixture(t, github = {}, files = []) {
   const root = mkdtempSync(join(tmpdir(), "orbi bootstrap-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const key of ["GH_REPO", "GH_HOST"]) {
+  for (const key of ["GH_REPO", "GH_HOST", "ORBI_DEV_TOOLS_REQUIRED_STATUS_CHECKS"]) {
     const original = process.env[key];
     delete process.env[key];
     t.after(() => {
@@ -44,12 +41,7 @@ function fixture(t, github = {}, files = []) {
     view: { url: `https://${host}/${repo}`, nameWithOwner: repo, id: "repo-id",
       defaultBranchRef: { name: "main" }, hasDiscussionsEnabled: false },
     branches: [[{ name: "main", commit: { sha: "release-sha" } }]],
-    labels: [[]], rulesets: [[]], milestones: [[]], projects: [connection([])],
-    ruleset: {
-      ...ruleset,
-      conditions: { ref_name: { include: ["refs/heads/main", "refs/heads/develop"], exclude: [] } },
-      rules: [{ type: "required_signatures" }, { type: "pull_request", parameters: { required_approving_review_count: 2 } }],
-    },
+    labels: [[]], milestones: [[]], projects: [connection([])],
     permissions: { default_workflow_permissions: "read", can_approve_pull_request_reviews: false },
     details: { fields: connection([]), repositories: connection([]) },
   };
@@ -103,12 +95,11 @@ function fixture(t, github = {}, files = []) {
       return "";
     }
     assert.equal(input, undefined);
-    if (path === "/rulesets/8") return JSON.stringify(state.ruleset);
     if (path === "/actions/permissions/workflow") return JSON.stringify(state.permissions);
     assert.deepEqual(args.slice(4), ["--paginate", "--slurp"]);
     const key = path.slice(1).split("?")[0];
     if (state.denied === key) throw new Error("HTTP 403: permission denied");
-    assert.ok(["branches", "rulesets", "milestones", "labels"].includes(key));
+    assert.ok(["branches", "milestones", "labels"].includes(key));
     return JSON.stringify(state[key]);
   }
   const plan = (...selected) => planBootstrap({ cwd: root, execute, selected });
@@ -163,7 +154,8 @@ for (const [github, expected] of [
   [{ repositoryName: "your-repository-name" }, /github.repositoryName/],
   [{ host: "https://github.com" }, /github.host/],
   [{ bootstrap: ["labels", "unknown"] }, /github.bootstrap/],
-  [{ requiredStatusChecks: [""] }, /github.requiredStatusChecks/],
+  [{ requiredStatusChecks: ["CI"] }, /github.requiredStatusChecks: remove this setting/],
+  [{ bootstrap: ["labels", "rulesets"] }, /github.bootstrap: remove the rulesets scope/],
 ]) {
   test("invalid bootstrap config stops before discovery " + expected, async t => {
     const f = fixture(t, github);
@@ -171,6 +163,18 @@ for (const [github, expected] of [
     assert.deepEqual(f.calls, []);
   });
 }
+
+test("legacy ruleset requests stop the entire run before discovery, including mixed scopes", async t => {
+  const f = fixture(t, {}, ["labels"]);
+  for (const flags of [[], ["--dry-run"]]) {
+    for (const scopes of ["rulesets", "labels,rulesets", "rulesets,workflow-write"]) {
+      await assert.rejects(f.run("--only", scopes, ...flags), /--only: remove the rulesets scope/);
+    }
+  }
+  process.env.ORBI_DEV_TOOLS_REQUIRED_STATUS_CHECKS = "[]";
+  await assert.rejects(f.run(), /Unset ORBI_DEV_TOOLS_REQUIRED_STATUS_CHECKS/);
+  assert.deepEqual(f.calls, []);
+});
 
 test("invalid inputs and unknown scopes stop before all reads and writes to GitHub", async t => {
   const f = fixture(t, {}, ["labels", "project"]);
@@ -252,11 +256,10 @@ test("empty lists skip synchronization without deleting existing resources", asy
   assert.equal(f.output.at(-1), "No changes required.");
 });
 
-test("all scopes preview and apply metadata, labels, fields, milestones, branch and ruleset", async t => {
+test("all scopes preview and apply metadata, labels, fields, milestones and branches without ruleset access", async t => {
   const f = fixture(t, { bootstrap: bootstrapScopes }, ["labels", "project", "milestones"]);
   await f.run("--dry-run");
   assert.deepEqual(f.writes, []);
-  assert.ok(f.output.some(line => line.includes("required_status_checks")));
   assert.ok(f.output.some(line => line.includes("Priority") && line.includes("depends on creating Example Delivery")));
   assert.ok(f.output.some(line => line.includes("[default-branch] develop") && line.includes("depends on creating develop")));
   await f.run();
@@ -276,9 +279,7 @@ test("all scopes preview and apply metadata, labels, fields, milestones, branch 
     parse(template("milestones")).milestones);
   assert.deepEqual(f.writes.find(item => item.path === "/git/refs").body,
     { ref: "refs/heads/develop", sha: "release-sha" });
-  const rules = f.writes.find(item => item.path === "/rulesets").body.rules;
-  const checks = rules.find(rule => rule.type === "required_status_checks");
-  assert.deepEqual(checks.parameters.required_status_checks.map(check => check.context), workflowChecks);
+  assert.ok(f.calls.every(call => !call.join(" ").includes("/rulesets")));
   assert.equal(f.writes.filter(item => item.action === "label").length, 13);
 });
 
@@ -356,12 +357,6 @@ test("milestone conflicts block earlier unrelated operations", async t => {
 test("a fully configured repository needs no writes across all scopes", async t => {
   const f = fixture(t, { bootstrap: bootstrapScopes }, ["labels", "milestones", "project"]);
   await f.run();
-  const payload = f.writes.find(write => write.path === "/rulesets").body;
-  f.state.rulesets = [[ruleset]];
-  f.state.ruleset = { ...ruleset, ...payload };
-  const required = f.state.ruleset.rules.find(rule => rule.type === "required_status_checks");
-  required.parameters.required_status_checks.reverse()[0].integration_id = 123;
-  f.state.ruleset.rules.reverse();
   f.state.labels = [parse(template("labels")).labels];
   f.state.milestones = [parse(template("milestones")).milestones];
   f.state.projects = [connection([project])];
@@ -386,8 +381,7 @@ test("permission failures and missing branches cannot trigger unintended creatio
   const f = fixture(t);
   f.state.denied = "branches";
   await assert.rejects(f.run("--only", "discussions,branches"), /403/);
-  f.state.denied = "rulesets";
-  await assert.rejects(f.run("--only", "branches,rulesets"), /403/);
+  f.state.denied = null;
   await assert.rejects(f.run("--only", "default-branch"), /Missing branch/);
   f.state.branches = [[]];
   await assert.rejects(f.run("--only", "branches"), /Missing release branch/);
@@ -419,17 +413,8 @@ test("permission opt-ins preserve unrelated settings", async t => {
   ]);
 });
 
-test("ambiguous projects and rulesets across pages and inherited rulesets stop all writes", async t => {
+test("ambiguous projects across pages and missing permissions stop all writes", async t => {
   const f = fixture(t, {}, ["project"]);
-  f.state.rulesets = [[ruleset], [{ ...ruleset, id: 9 }]];
-  await f.run("--only", "discussions,rulesets", "--dry-run");
-  assert.ok(f.output.some(line => line.includes("CONFLICT [rulesets]")));
-  await assert.rejects(f.run("--only", "discussions,rulesets"), /Ambiguous ruleset/);
-  f.state.rulesets = [[{ ...ruleset, source_type: "Organization" }]];
-  await assert.rejects(f.run("--only", "discussions,rulesets"), /inherited/);
-  f.state.rulesets = [[ruleset]];
-  f.state.ruleset.conditions.ref_name.include.push("refs/heads/stable");
-  await assert.rejects(f.run("--only", "discussions,rulesets"), /different or unverifiable/);
   f.state.projects = [connection([project], "1"), connection([{ ...project, id: "other" }])];
   await assert.rejects(f.run("--only", "discussions,project"), /Ambiguous project/);
   f.state.projects = [connection([{ ...project, viewerCanUpdate: false }])];
@@ -437,21 +422,14 @@ test("ambiguous projects and rulesets across pages and inherited rulesets stop a
   assert.deepEqual(f.writes, []);
 });
 
-test("existing resources are reused with custom checks and existing field options preserved", async t => {
-  const custom = ['Build "production"', "Integration tests"];
-  const f = fixture(t, { requiredStatusChecks: custom }, ["project", "milestones"]);
-  f.state.rulesets = [[ruleset]];
+test("existing projects and field options are preserved when updating milestones", async t => {
+  const f = fixture(t, {}, ["project", "milestones"]);
   f.state.projects = [connection([project])];
   f.state.details.fields = connection(["Delivery status", "Priority", "Effort"].map(name => ({ name })));
   f.state.details.repositories = connection([{ id: f.state.view.id }]);
   f.state.milestones = [parse(template("milestones")).milestones.map(({ title }, i) => ({ title, number: i + 1 }))];
-  await f.run("--only", "project,rulesets,milestones");
-  assert.equal(f.writes.length, 5);
-  assert.equal(f.writes[0].path, "/rulesets/8");
-  assert.equal(f.writes[0].action, "PUT");
-  assert.deepEqual(f.writes[0].body.rules.slice(0, 2), f.state.ruleset.rules);
-  assert.deepEqual(f.writes[0].body.rules.at(-1).parameters.required_status_checks,
-    custom.map(context => ({ context })));
+  await f.run("--only", "project,milestones");
+  assert.equal(f.writes.length, 4);
   assert.equal(f.writes.filter(write => write.action === "PATCH").length, 3);
   assert.equal(f.writes.at(-1).action, "Update");
 });

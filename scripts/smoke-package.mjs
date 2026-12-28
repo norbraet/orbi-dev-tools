@@ -101,6 +101,7 @@ try {
     "docs",
     "eslint.config.mjs",
     "scripts/check-syntax.mjs",
+    "scripts/required-status-checks.mjs",
     "scripts/smoke-package.mjs",
     "scripts/verify-release.mjs",
   ]) {
@@ -122,7 +123,6 @@ try {
     "bin/orbi-dev-tools.mjs",
     "scripts/bootstrap-github.sh",
     "scripts/sync-github-labels.mjs",
-    "scripts/required-status-checks.mjs",
     "templates/orbi-dev-tools.json",
     "templates/github/workflows/ci.yml",
     "templates/github/labels.yml",
@@ -142,6 +142,9 @@ try {
   }
 
   assert.ok(existsSync(join(consumer, "node_modules", ".bin", binary)));
+  const template = JSON.parse(readFileSync(join(installed, "templates/orbi-dev-tools.json"), "utf8"));
+  assert.equal(Object.hasOwn(template.github, "requiredStatusChecks"), false);
+  assert.deepEqual(template.github.bootstrap, ["labels"]);
 
   assert.match(cli(["--help"]), /Usage:.*orbi-dev-tools/);
   cli(["validate-commit-message", "--message", "feat(1): verify packaged CLI"]);

@@ -68,6 +68,9 @@ function prepareMilestones(client, milestones, add) {
 }
 
 export function planBootstrap({ cwd = process.cwd(), execute, selected } = {}) {
+  if (process.env.ORBI_DEV_TOOLS_REQUIRED_STATUS_CHECKS !== undefined) {
+    throw new Error("Unset ORBI_DEV_TOOLS_REQUIRED_STATUS_CHECKS. Manage required checks in GitHub Settings → Rules.");
+  }
   if (selected) validateScopes(selected, "--only");
   return createPlan(add => {
     const { config, root } = loadConfig(cwd, { requireRepository: true });
