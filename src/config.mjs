@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { validateConfig, validateFields } from "./config-validation.mjs";
+import { resolveStale, validateConfig, validateFields } from "./config-validation.mjs";
 
 export const defaultConfig = Object.freeze({
   branches: {
@@ -31,6 +31,12 @@ export const defaultConfig = Object.freeze({
   github: {
     host: "github.com",
     bootstrap: ["labels"],
+    stale: {
+      enabled: false,
+      issues: { daysBeforeStale: 90, daysBeforeClose: -1, notify: true },
+      pullRequests: { daysBeforeStale: 30, daysBeforeClose: -1, notify: true },
+      exemptLabels: ["priority: critical", "status: blocked", "status: in-progress"],
+    },
     labelsFile: ".github/labels.yml",
     milestonesFile: ".github/milestones.yml",
     projectFile: ".github/project.yml",
@@ -48,6 +54,7 @@ export function resolveConfig(override, options) {
     validateFields(section, settings, defaults);
     config[section] = { ...defaults, ...settings };
   }
+  config.github.stale = resolveStale(config.github.stale, defaultConfig.github.stale);
   validateConfig(config, options);
   return config;
 }

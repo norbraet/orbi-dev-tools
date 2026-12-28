@@ -125,6 +125,8 @@ try {
     "scripts/sync-github-labels.mjs",
     "templates/orbi-dev-tools.json",
     "templates/github/workflows/ci.yml",
+    "templates/github/workflows/stale.yml",
+    "src/github-stale.mjs",
     "templates/github/labels.yml",
     "templates/github/milestones.yml",
     "templates/github/project.yml",
@@ -145,6 +147,7 @@ try {
   const template = JSON.parse(readFileSync(join(installed, "templates/orbi-dev-tools.json"), "utf8"));
   assert.equal(Object.hasOwn(template.github, "requiredStatusChecks"), false);
   assert.deepEqual(template.github.bootstrap, ["labels"]);
+  assert.equal(template.github.stale.enabled, false);
 
   assert.match(cli(["--help"]), /Usage:.*orbi-dev-tools/);
   cli(["validate-commit-message", "--message", "feat(1): verify packaged CLI"]);
@@ -183,6 +186,22 @@ try {
     consumer,
   );
   assert.equal(output.split("[dry-run] gh label create ").length - 1, 13);
+  const workflow = join(consumer, ".github/workflows/stale.yml");
+  assert.equal(existsSync(workflow), false);
+  const configPath = join(consumer, ".orbi-dev-tools.json");
+  const config = JSON.parse(readFileSync(configPath, "utf8"));
+  config.github.stale = { enabled: true, pullRequests: { daysBeforeStale: 45 } };
+  writeFileSync(configPath, JSON.stringify(config));
+  assert.match(cli(["init-github", "--dry-run"]), /MANUAL .*attention: stale.*sync labels/);
+  assert.match(cli(["init-github", "--force", "--dry-run"]), /CREATE .*stale\.yml/);
+  assert.equal(existsSync(workflow), false);
+  cli(["init-github", "--force"]);
+  const generated = readFileSync(workflow, "utf8");
+  assert.match(generated, /days-before-pr-stale: 45/);
+  assert.match(generated, /days-before-issue-close: -1/);
+  assert.match(generated, /days-before-pr-close: -1/);
+  assert.match(readFileSync(join(consumer, ".github/labels.yml"), "utf8"), /attention: stale/);
+  assert.match(cli(["init-github", "--dry-run"]), /No changes required/);
   console.log(`Package smoke check passed: ${packed.name}@${packed.version}`);
 } finally {
   rmSync(temporaryDirectory, { recursive: true, force: true });

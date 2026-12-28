@@ -4,13 +4,18 @@ import { fileURLToPath } from "node:url";
 import { parseOptions } from "./arguments.mjs";
 import { loadConfig } from "./config.mjs";
 import { renderProject } from "./github-project.mjs";
+import { describeStalePolicy, renderStaleLabels, renderStaleWorkflow, staleLabel } from "./github-stale.mjs";
+import { parseDefinition } from "./github-yaml.mjs";
 import { createPlan } from "./plan.mjs";
 import { runPlan } from "./plan-execution.mjs";
 
 const templates = fileURLToPath(new URL("../templates/github/", import.meta.url));
+const staleWorkflow = join("workflows", "stale.yml");
 
 function render(name, { github, branches }) {
   const template = readFileSync(join(templates, name), "utf8");
+  if (name === staleWorkflow) return renderStaleWorkflow(template, github.stale);
+  if (name === "labels.yml" && github.stale.enabled) return renderStaleLabels(template);
   if (name === "project.yml") return renderProject(template, github.projectName);
   const replacements = {
     HOST: github.host,
@@ -42,7 +47,7 @@ function inspect(root, name) {
   return readFileSync(path);
 }
 
-function planFile(add, root, name, content, force) {
+function planFile(add, root, name, content, force, detail) {
   const resource = name.split(sep).join("/");
   let before;
   try {
@@ -56,10 +61,11 @@ function planFile(add, root, name, content, force) {
     add("local", "skip", resource, { state, reason: "Already up to date" });
   } else if (before && !force) {
     add("local", "preserve", resource, { state, reason: "Existing file differs from template" });
+    return before;
   } else {
     add("local", before ? "update" : "create", resource, {
       state,
-      reason: before ? "Replace existing content" : undefined,
+      reason: before ? ["Replace existing content", detail].filter(Boolean).join(". ") : detail,
       apply() {
         const current = inspect(root, name);
         if (before ? !current || !before.equals(current) : current !== null) {
@@ -73,14 +79,51 @@ function planFile(add, root, name, content, force) {
   }
 }
 
+function adviseLabelSync(add, labelsFile, preserved) {
+  const resource = `Ensure "${staleLabel.name}" is in ${labelsFile} and sync labels before enabling the workflow`;
+  if (labelsFile !== ".github/labels.yml") {
+    add("local", "manual", resource, { reason: "Custom label file" });
+  } else if (preserved) {
+    try {
+      const { labels } = parseDefinition(preserved.toString("utf8")).toJS();
+      if (labels.some(label => label.name.toLowerCase() === staleLabel.name)) return;
+    } catch {
+      add("local", "manual", resource, { reason: "Could not verify the preserved label file" });
+      return;
+    }
+    add("local", "manual", resource, { reason: "Marker missing from preserved label file" });
+  }
+}
+
 export function planInitialization({ cwd = process.cwd(), force = false } = {}) {
   return createPlan(add => {
     const { config, root } = loadConfig(cwd, { requireRepository: true });
-    const { host, owner, repositoryName } = config.github;
+    const { host, owner, repositoryName, stale, labelsFile } = config.github;
     for (const entry of readdirSync(templates, { recursive: true, withFileTypes: true })) {
       if (!entry.isFile()) continue;
       const name = relative(templates, join(entry.parentPath, entry.name));
-      planFile(add, root, join(".github", name), render(name, config), force);
+      if (name === staleWorkflow && !stale.enabled) {
+        // A pre-existing scheduled workflow can still run after generation is disabled.
+        const resource = ".github/workflows/stale.yml";
+        try {
+          if (inspect(root, join(".github", name))) {
+            add("local", "preserve", resource, {
+              reason: "Generation is disabled. Review this workflow in GitHub Actions if it should stop running",
+            });
+          }
+        } catch (error) {
+          add("local", "manual", resource, { reason: error.message });
+        }
+        continue;
+      }
+      const detail = name === staleWorkflow ? describeStalePolicy(stale) : undefined;
+      const preserved = planFile(add, root, join(".github", name), render(name, config), force, detail);
+      if (name === "labels.yml" && stale.enabled) adviseLabelSync(add, labelsFile, preserved);
+      if (name === staleWorkflow && preserved) {
+        add("local", "manual", ".github/workflows/stale.yml", {
+          reason: "Review existing inactivity settings, labels and closure windows before enabling",
+        });
+      }
     }
     return { target: `${host}/${owner}/${repositoryName} (${root})`, scopes: ["local"] };
   });

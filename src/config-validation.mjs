@@ -63,6 +63,40 @@ export function validateFields(field, value, defaults) {
   }
 }
 
+export function resolveStale(settings, defaults) {
+  validateFields("github.stale", settings, defaults);
+  const stale = { ...defaults, ...settings };
+  if (typeof stale.enabled !== "boolean") invalid("github.stale.enabled", "use true or false");
+  for (const key of ["issues", "pullRequests"]) {
+    const path = "github.stale." + key;
+    validateFields(path, stale[key], defaults[key]);
+    const policy = { ...defaults[key], ...stale[key] };
+    for (const field of ["daysBeforeStale", "daysBeforeClose"]) {
+      const days = policy[field];
+      if (!Number.isSafeInteger(days) || (days !== -1 && days < 1)) {
+        invalid(path + "." + field, "use a positive whole number of days or -1 to disable");
+      }
+    }
+    if (policy.daysBeforeStale === -1 && policy.daysBeforeClose !== -1) {
+      invalid(path + ".daysBeforeClose", "disable closure when inactivity tracking is off");
+    }
+    if (typeof policy.notify !== "boolean") invalid(path + ".notify", "use true or false");
+    stale[key] = policy;
+  }
+  const names = new Set();
+  list("github.stale.exemptLabels", stale.exemptLabels, (path, label) => {
+    text(path, label);
+    if (label.includes(",") || label.includes("${{")) {
+      invalid(path, "use a literal label without commas or workflow expressions");
+    }
+    const name = label.toLowerCase();
+    if (names.has(name)) invalid(path, "remove the duplicate label");
+    if (name === "attention: stale") invalid(path, "do not exempt the inactivity marker");
+    names.add(name);
+  });
+  return stale;
+}
+
 function validateBranches({ integration, release, protected: protectedBranches }) {
   validateBranch("branches.integration", integration);
   validateBranch("branches.release", release);
