@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { bootstrapGitHub } from "../src/bootstrap-github.mjs";
 import { bootstrapScopes } from "../src/bootstrap-options.mjs";
+import { renderProject } from "../src/github-project.mjs";
 
 const template = name => readFileSync(new URL(`../templates/github/${name}.yml`, import.meta.url), "utf8");
 const workflowChecks = ["ci", "pr-title"].flatMap(name =>
@@ -32,7 +33,8 @@ function fixture(t, github = {}, files = []) {
   mkdirSync(join(root, ".github"));
   const file = (name, value) => writeFileSync(join(root, ".github", name + ".yml"), value);
   for (const name of files) {
-    file(name, template(name).replace("{{PROJECT_NAME}}", project.title).replace(/\r?\n/g, "\r\n"));
+    const content = name === "project" ? renderProject(template(name), project.title) : template(name);
+    file(name, content.replace(/\r?\n/g, "\r\n"));
   }
 
   const host = github.host || "github.com";
@@ -173,10 +175,77 @@ test("invalid inputs and unknown scopes stop before all reads and writes to GitH
   }
   f.file("labels", "labels: [{}]");
   await assert.rejects(f.run("--only", "discussions,labels"), /labels\[0\].name/);
-  f.file("project", template("project").replace("{{PROJECT_NAME}}", "Delivery").replace("priority:", "unknown:"));
-  await assert.rejects(f.run("--only", "discussions,project"), /Unknown project field/);
+  f.file("project", template("project").replace("priority:", "unknown:"));
+  await assert.rejects(f.run("--only", "discussions,project"), /Unsupported field: fields\.unknown/);
   await assert.rejects(f.run("--only", "discussions,milestones"), /milestones.yml/);
   assert.deepEqual(f.calls, []);
+});
+
+test("a late validation failure stops all selected resources before discovery", async t => {
+  const f = fixture(t, {}, ["labels", "milestones", "project"]);
+  const scopes = "labels,milestones,project,discussions";
+  f.file("project", template("project").replace("[XS, S, M, L, XL]", "[XS, XS]"));
+  for (const flags of [[], ["--dry-run"]]) {
+    await assert.rejects(f.run("--only", scopes, ...flags), /project\.yml: fields\.effort\[1\] duplicates/);
+  }
+  f.file("milestones", "milestones: [{title: Ready, description: ok}, {title: Next}]");
+  await assert.rejects(f.run("--only", scopes), /milestones\.yml: milestones\[1\]\.description/);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.writes, []);
+});
+
+test("equivalent YAML produces identical previews, renames and Project mutations", async t => {
+  const f = fixture(t);
+  f.state.milestones = [[{ number: 7, title: "Old" }]];
+  const run = async (milestones, project) => {
+    f.file("milestones", milestones);
+    f.file("project", project);
+    const args = ["--only", "milestones,project"];
+    await f.run(...args, "--dry-run");
+    assert.deepEqual(f.writes, []);
+    const preview = f.output.splice(0);
+    await f.run(...args);
+    f.output.length = 0;
+    return { preview, writes: f.writes.splice(0) };
+  };
+  const block = await run(`milestones:
+  - title: Ready
+    description: 'Phase: #1'
+    previous_title: Old
+`.replaceAll("\n", "\r\n"), `title: Board
+description: Delivery
+readme: |-
+  First
+  Second
+fields:
+  priority:
+    - High
+    - Low
+  area: []
+views: [Board]
+workflows: [Archive completed issues]
+`);
+  const flow = await run(
+    'milestones: [{title: "Ready", previous_title: "Old", description: "Phase: #1"}]',
+    'title: "Board"\ndescription: Delivery\nreadme: "First\\nSecond"\nfields: {priority: [High, Low]}',
+  );
+  assert.deepEqual(block, flow);
+  assert.ok(block.preview.includes("[dry-run] PATCH /milestones/7 Ready"));
+  assert.deepEqual(block.writes[0], {
+    action: "PATCH", path: "/milestones/7", body: { title: "Ready", description: "Phase: #1" },
+  });
+  assert.deepEqual(block.writes.map(write => write.action), ["PATCH", "Create", "Update", "Link", "Field"]);
+  assert.deepEqual(block.writes.at(-1).body.singleSelectOptions.map(option => option.name), ["High", "Low"]);
+});
+
+test("empty lists skip synchronization without deleting existing resources", async t => {
+  const f = fixture(t);
+  f.file("labels", "labels: []");
+  f.file("milestones", "milestones: []");
+  f.state.milestones = [[{ number: 3, title: "Keep" }]];
+  await f.run("--only", "labels,milestones");
+  assert.deepEqual(f.writes, []);
+  assert.equal(f.output.at(-1), "No changes required.");
 });
 
 test("all scopes preview and apply metadata, labels, fields, milestones, branch and ruleset", async t => {
@@ -284,9 +353,9 @@ test("later pages prevent duplicate fields and links on repeat runs", async t =>
   f.state.projects = [connection([], "1"), connection([project])];
   f.state.details.fields = connection([{ name: "Delivery status" }], "more-fields");
   f.state.details.repositories = connection([{ id: "another" }], "more-repos");
-  const definition = parse(template("project").replace("{{PROJECT_NAME}}", project.title));
+  const definition = parse(renderProject(template("project"), project.title));
   f.state.nextDetails = {
-    readme: definition.readme.trimEnd(), shortDescription: definition.description,
+    readme: definition.readme, shortDescription: definition.description,
     fields: connection([{ name: "Priority" }, { name: "Effort" }]),
     repositories: connection([{ id: f.state.view.id }]),
   };
