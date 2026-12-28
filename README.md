@@ -23,8 +23,11 @@ pnpm add --save-dev --save-exact @norbraet/orbi-dev-tools@0.1.0
 # yarn add --dev --exact @norbraet/orbi-dev-tools@0.1.0
 ```
 
-Copy [`templates/orbi-dev-tools.json`](templates/orbi-dev-tools.json) into the
-consumer repository as `.orbi-dev-tools.json`. Projects own this configuration
+For a minimal single-branch project, start with
+[`minimal.json`](templates/config/minimal.json). For the two-branch setup
+below, copy [`templates/orbi-dev-tools.json`](templates/orbi-dev-tools.json)
+into the consumer repository as `.orbi-dev-tools.json` and replace its example
+identity and title. Projects own this configuration
 and their `lefthook.yml`, `mise.toml`, and `.github/` directory.
 
 The package includes opt-in Lefthook and mise task snippets under
@@ -47,6 +50,7 @@ All commands need Node.js 22 or newer and the installed toolkit.
 
 | Command | Additional prerequisites |
 | --- | --- |
+| `config validate`, `config show` | None. Both work offline without Git, credentials or a configured repository identity. |
 | `validate-commit-message` | One readable message file or `--message "fix: describe the change"`. Works offline. |
 | `forbid-protected-branch` | Git and a local checkout. The optional `--operation` names the operation in the error message. |
 | `init-github` | Configured GitHub owner and repository. Preview works offline with read access. Applying changes requires a writable project directory. |
@@ -70,11 +74,12 @@ using their tasks and hooks.
 3. Run `lefthook install` once in the consumer repository. It installs the
    commit-message validator and protected-branch commit/push guards from the
    local configuration. Run it again in new clones after installing dependencies.
-4. Run `pnpm exec orbi-dev-tools init-github` to generate the GitHub baseline.
+4. Preview with `pnpm exec orbi-dev-tools init-github --dry-run` and run
+   `pnpm exec orbi-dev-tools init-github` to generate the selected GitHub files.
    Review the generated files, adjust ownership and application checks, and
    commit them on an issue branch rather than a protected branch.
-5. Run `pnpm exec orbi-dev-tools bootstrap-github --dry-run` to verify the
-   target and inspect the planned changes. The default scope is **labels only**.
+5. Run `pnpm exec orbi-dev-tools bootstrap-github --only labels --dry-run` to verify the
+   target and inspect the planned label changes. Version 1 defaults to no scopes.
    Review the [bootstrap scopes](#bootstrap-scopes) before selecting other
    resources. Repeat the same command without `--dry-run` to apply the changes.
 
@@ -87,13 +92,87 @@ For npm projects, replace `pnpm exec orbi-dev-tools` with
 substitution in Lefthook, mise tasks and the generated PR-title workflow.
 Use your project's package manager for dependency installation and checks.
 
-The default integration branch is `develop`, release branch is `main`, and
-protected branches are `main`, `master`, and `develop`. If you change branch
-names, update `branches.protected` explicitly as well. Configuration is loaded
-from the nearest `.orbi-dev-tools.json` in the current directory or its parents;
-missing settings use defaults and explicitly configured arrays replace defaults.
-
 ## Configuration reference
+
+Start with `{ "schemaVersion": 1 }` for one branch and no selected generation,
+automation or GitHub scopes. Inspect before changing files or contacting GitHub.
+
+```sh
+orbi-dev-tools config validate
+orbi-dev-tools config show
+orbi-dev-tools config show --only labels,milestones --base next
+```
+
+`validate` checks the configuration, including combinations of settings.
+`show` lists each effective value and its origin. The last example simulates
+the scope selection for bootstrap and the PR base for one invocation. It does
+not check file availability, task definitions or remote permissions.
+Keep secrets out of configuration. The report masks common token formats
+but cannot identify arbitrary sensitive text in names or paths.
+
+Precedence, lowest first, is defaults → one built-in profile → project
+fields → supported command flags. Nested fields inherit individually.
+Arrays replace their entire previous value. Explicit `false` and allowed
+empty lists survive resolution. Invalid project settings fail even when a
+flag would override them. No personal configuration layer is consulted.
+
+| Version 1 profile | Branch strategy | `capabilities.githubFiles` | Workflows and bootstrap scopes |
+| --- | --- | --- | --- |
+| [minimal](templates/config/minimal.json) (default) | single | false | none |
+| solo | promotion | true | none |
+
+The [solo example](templates/config/solo.json) explicitly adds labeler and
+selects labels for bootstrap. Selection alone never runs a command. Map
+`.orbi-dev-tools.json` in your editor to the packaged JSON Schema at
+`node_modules/@norbraet/orbi-dev-tools/templates/config/schema-v1.json`.
+The [schema](templates/config/schema-v1.json) covers shape and completion.
+Use the CLI for branch relationships, safe paths and capability conflicts.
+
+### Branch strategy
+
+- `branches.strategy: "single"` uses `branches.release` (default `main`) for
+  PRs and default-branch operations. Omit `branches.integration`. Promotion
+  and bootstrap scope `branches` are unavailable.
+- `branches.strategy: "promotion"` uses a distinct integration branch
+  (default `develop`) for PRs and promotes to the release branch.
+- In v1 the local guard protects the resolved branch targets unless
+  `branches.protected` is set. Use `[]` to disable the local guard.
+  `create-pr --base` changes the PR destination for one run only.
+
+### Select capabilities
+
+Version 1 separates local generation, automation files and authenticated
+operations. For local generation, configure the GitHub identity and run
+`init-github`. Review the preview first. A workflow committed to GitHub
+can run as soon as its trigger fires. Removing a selection leaves existing
+files and active workflows in place, even with `--force`.
+
+| Selection | Prerequisite and effect |
+| --- | --- |
+| `capabilities.githubFiles: true` | Generate forms, ownership and PR templates, labels, milestones, project and labeler definitions locally. Review CODEOWNERS before committing. |
+| `capabilities.workflows: ["ci"]` | Generate CI for PRs and pushes to the selected branches. Requires mise setup and check tasks. |
+| `pr-title` in workflows | Generate PR title validation. Requires mise setup and the toolkit command. |
+| `labeler` in workflows | Requires `githubFiles: true` for the labeler definition. Can write PR labels. |
+| `dependabot` in workflows | Generate monthly Actions update configuration. GitHub may open PRs. |
+| `release-please` in workflows | Generate the existing release workflow for release-branch pushes. Requires separate release configuration and token setup. Can create release PRs and releases. |
+| `github.stale.enabled: true` | Generate the scheduled inactivity workflow. Verify the marker label. Closure requires a separate opt-in. |
+| `github.bootstrap` or `--only` | Select [remote operations](#bootstrap-scopes) for a separate authenticated bootstrap command. An empty selection stops before discovery. |
+
+### Migrating from unversioned configuration
+
+Unversioned files and absent files keep legacy defaults. To migrate a
+two-branch project, capture `config show`, set `schemaVersion` to the integer
+`1` and select `profile: "solo"`. Keep explicit branch names and overrides.
+For legacy guard coverage, set `branches.protected` to
+`["main", "master", "develop"]` if previously omitted. To retain the old
+generation set, explicitly select `["ci", "pr-title", "labeler", "release-please", "dependabot"]`
+under `capabilities.workflows` after reviewing the prerequisites. Retain
+`github.stale` independently. Set `github.bootstrap` to `["labels"]` only if
+you want that previous default. Compare `config show` and `init-github --dry-run`
+before applying changes. Orbi never rewrites the file during upgrades.
+Schema versions evolve separately from package versions.
+
+### Shared fields and legacy defaults
 
 The nearest file supplies all overrides, including when invoked from a
 subdirectory. Its directory is the project root. With no file, commands use
@@ -110,7 +189,7 @@ keys, explicit `null`, blank strings and duplicate list entries are rejected.
 | `pullRequests.template` | `.github/PULL_REQUEST_TEMPLATE.md` | Relative file path |
 | `pullRequests.requireIssueBranchPrefix` | `true` | Boolean |
 | `github.host` | `github.com` | GitHub hostname without a protocol, port or path |
-| `github.bootstrap` | `["labels"]` | Nonempty array of unique [scope names](#bootstrap-scopes) |
+| `github.bootstrap` | Legacy `["labels"]`, v1 `[]` | Unique [scope names](#bootstrap-scopes). Only v1 accepts an empty list. |
 | `github.stale` | Disabled | Optional [inactivity management](#optional-inactivity-management) for issues and pull requests. |
 | `github.owner` | Unset | Login without `@`, required for generation and bootstrap |
 | `github.repositoryName` | Unset | Repository name without an owner or URL, required for generation and bootstrap |
@@ -174,12 +253,12 @@ relying on generated release automation (tracked in #8).
 ## GitHub baseline
 
 Run `orbi-dev-tools init-github` after setting `github.owner` and
-`github.repositoryName` in `.orbi-dev-tools.json`. It creates a complete,
-versioned `.github/` baseline without overwriting any existing file. Use
+`github.repositoryName` in `.orbi-dev-tools.json`. It creates the selected
+`.github/` files without overwriting any existing file. Use
 `--force` only when you intend to replace **all differing files** at template
 paths. Files that already match are left untouched, even with `--force`.
 
-The baseline includes issue forms, PR template, CODEOWNERS, Dependabot, label
+The legacy baseline includes issue forms, PR template, CODEOWNERS, Dependabot, label
 definitions, milestone and project definitions, labeler configuration, and CI,
 PR-title, release-please and labeler workflows. Add application- and
 language-specific checks, labels, and ownership paths locally afterwards.
@@ -308,7 +387,7 @@ orbi-dev-tools validate-commit-message .git/COMMIT_EDITMSG
 orbi-dev-tools forbid-protected-branch --operation commit
 orbi-dev-tools create-pr
 orbi-dev-tools promote-release
-orbi-dev-tools bootstrap-github --dry-run
+orbi-dev-tools bootstrap-github --only labels --dry-run
 ```
 
 ## Bootstrap scopes
@@ -359,8 +438,8 @@ existing rulesets in place. Before running commands with an older configuration:
 2. Remove `rulesets` from `github.bootstrap` and any `--only` lists, including
    CI scripts. A mixed request fails before any operation runs.
 3. If rulesets were your only scope, remove the bootstrap invocation and
-   the `github.bootstrap` setting. An empty list is invalid. Running bootstrap
-   without an explicit selection defaults to syncing labels.
+   the `github.bootstrap` setting. Legacy files reject an empty list and
+   default to labels. Version 1 defaults to no scopes.
 4. Unset `ORBI_DEV_TOOLS_REQUIRED_STATUS_CHECKS` and remove calls to the retired
    `scripts/required-status-checks.mjs` helper. Review [branch protection](#branch-protection)
    before changing the default branch.

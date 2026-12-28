@@ -2,6 +2,7 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseOptions } from "./arguments.mjs";
+import { includesTemplate } from "./capabilities.mjs";
 import { loadConfig } from "./config.mjs";
 import { renderProject } from "./github-project.mjs";
 import { describeStalePolicy, renderStaleLabels, renderStaleWorkflow, staleLabel } from "./github-stale.mjs";
@@ -20,7 +21,8 @@ function render(name, { github, branches }) {
   const replacements = {
     HOST: github.host,
     OWNER: github.owner,
-    INTEGRATION_BRANCH: branches.integration,
+    PUSH_BRANCHES: [...new Set([branches.release, branches.integration])]
+      .map(branch => JSON.stringify(branch)).join(", "),
     RELEASE_BRANCH: branches.release,
     REPOSITORY: github.repositoryName,
   };
@@ -99,12 +101,21 @@ export function planInitialization({ cwd = process.cwd(), force = false } = {}) 
   return createPlan(add => {
     const { config, root } = loadConfig(cwd, { requireRepository: true });
     const { host, owner, repositoryName, stale, labelsFile } = config.github;
+    if (stale.enabled && config.capabilities && !config.capabilities.githubFiles) {
+      add("local", "manual", `Verify and sync "${staleLabel.name}" before enabling inactivity management`, {
+        reason: "Label generation is disabled",
+      });
+    }
     for (const entry of readdirSync(templates, { recursive: true, withFileTypes: true })) {
       if (!entry.isFile()) continue;
       const name = relative(templates, join(entry.parentPath, entry.name));
-      if (name === staleWorkflow && !stale.enabled) {
+      const path = name.split(sep).join("/");
+      const disabled = name === staleWorkflow ? !stale.enabled :
+        config.capabilities && !includesTemplate(path, config.capabilities);
+      if (disabled) {
+        if (!path.startsWith("workflows/") && path !== "dependabot.yml") continue;
         // A pre-existing scheduled workflow can still run after generation is disabled.
-        const resource = ".github/workflows/stale.yml";
+        const resource = ".github/" + path;
         try {
           if (inspect(root, join(".github", name))) {
             add("local", "preserve", resource, {

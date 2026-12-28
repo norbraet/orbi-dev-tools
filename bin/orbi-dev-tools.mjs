@@ -7,8 +7,10 @@ import { createPullRequest } from "../src/create-pr.mjs";
 import { promoteRelease } from "../src/promote-release.mjs";
 import { bootstrapGitHub } from "../src/bootstrap-github.mjs";
 import { initializeGitHub } from "../src/init-github.mjs";
+import { inspectConfig } from "../src/config-inspection.mjs";
 
 const commands = {
+  config: inspectConfig,
   "validate-commit-message": validateCommitMessage,
   "forbid-protected-branch": forbidProtectedBranch,
   "create-pr": createPullRequest,
@@ -21,11 +23,13 @@ function printUsage() {
   console.log(`Usage: ${basename(process.argv[1])} <command> [options]
 
 Commands:
+  config validate
+  config show [--only <scope,scope,...>] [--base <branch>]
   validate-commit-message <file> | --message <message>
   forbid-protected-branch [--operation <name>]
   create-pr [--base <branch>] [gh pr create options]
   promote-release [gh pr create options]
-  bootstrap-github [--only <scope,scope,...>] [--dry-run] (default: github.bootstrap or labels)
+  bootstrap-github [--only <scope,scope,...>] [--dry-run] (v1: select scopes explicitly)
   init-github [--force] [--dry-run]
 
 Configuration: .orbi-dev-tools.json in the current project or a parent directory.`);

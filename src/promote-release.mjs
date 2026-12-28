@@ -5,6 +5,9 @@ import { run } from "./command.mjs";
 export async function promoteRelease(arguments_) {
   const { forwarded } = parsePullRequestOptions(arguments_, { promotion: true });
   const { config, root } = loadConfig();
+  if (config.branches.strategy === "single") {
+    throw new Error("Promotion requires branches.strategy promotion. Use create-pr for a single branch.");
+  }
   const { integration, release } = config.branches;
   run("git", ["fetch", "origin", release, integration, "--quiet"], {
     cwd: root,
