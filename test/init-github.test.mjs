@@ -6,11 +6,14 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { initializeGitHub } from "../src/init-github.mjs";
+import { initializeGitHub, planInitialization } from "../src/init-github.mjs";
+import { applyPlan } from "../src/plan-execution.mjs";
 import { readProject } from "../src/github-project.mjs";
 
 async function withProject(callback, projectName = "Example Delivery") {
@@ -38,6 +41,58 @@ async function withProject(callback, projectName = "Example Delivery") {
     rmSync(directory, { recursive: true, force: true });
   }
 }
+
+function snapshot(root) {
+  return readdirSync(root, { recursive: true }).sort().map(name => {
+    const path = join(root, name);
+    const stat = statSync(path);
+    return [name, stat.mtimeMs, stat.isFile() && readFileSync(path)];
+  });
+}
+
+test("preview and forced preview preserve all bytes and timestamps", async () => {
+  await withProject(async root => {
+    const empty = snapshot(root);
+    await initializeGitHub(["--dry-run"]);
+    assert.deepEqual(snapshot(root), empty);
+    await initializeGitHub([]);
+    const generated = snapshot(root);
+    await initializeGitHub(["--force"]);
+    assert.deepEqual(snapshot(root), generated);
+    const file = join(root, ".github/project.yml");
+    writeFileSync(file, "custom");
+    const customized = snapshot(root);
+    for (const force of [false, true]) {
+      const { operations } = planInitialization({ force }).report;
+      assert.equal(operations.filter(op => op.action !== "skip").length, 1);
+      assert.equal(operations.find(op => op.resource.endsWith("project.yml")).action,
+        force ? "update" : "preserve");
+      await initializeGitHub(force ? ["--dry-run", "--force"] : ["--dry-run"]);
+      assert.deepEqual(snapshot(root), customized);
+    }
+    const reviewed = planInitialization({ force: true });
+    writeFileSync(file, "new customization");
+    assert.throws(() => applyPlan(reviewed), /changed/);
+    assert.equal(readFileSync(file, "utf8"), "new customization");
+  });
+});
+
+test("rejects stale targets, blocked paths and linked directories before writing", async () => {
+  await withProject(async root => {
+    const plan = planInitialization();
+    const config = join(root, ".orbi-dev-tools.json");
+    writeFileSync(config, readFileSync(config, "utf8").replace("example-owner", "other-owner"));
+    assert.throws(() => applyPlan(plan), /changed/);
+    const target = join(root, ".github");
+    writeFileSync(target, "blocked");
+    await assert.rejects(initializeGitHub(["--force"]), /conflicts/);
+    assert.equal(readFileSync(target, "utf8"), "blocked");
+    rmSync(target);
+    symlinkSync(root, target, process.platform === "win32" ? "junction" : "dir");
+    await assert.rejects(initializeGitHub(["--force"]), /conflicts/);
+    assert.deepEqual(readdirSync(root).sort(), [".github", ".orbi-dev-tools.json"]);
+  });
+});
 
 test("creates the GitHub baseline using local configuration", async () => {
   await withProject(async (directory) => {

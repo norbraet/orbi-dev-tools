@@ -41,7 +41,7 @@ All commands need Node.js 22 or newer and the installed toolkit.
 | --- | --- |
 | `validate-commit-message` | One readable message file or `--message "fix: describe the change"`. Works offline. |
 | `forbid-protected-branch` | Git and a local checkout. The optional `--operation` names the operation in the error message. |
-| `init-github` | A writable project directory and configured GitHub owner and repository. Generation works offline. |
+| `init-github` | Configured GitHub owner and repository. Preview works offline with read access. Applying changes requires a writable project directory. |
 | `create-pr` | Git, a checked-out branch, a local base ref, a PR template and authenticated GitHub CLI (`gh`) with PR access. |
 | `promote-release` | Git, fetch access to both configured branches on `origin` and authenticated `gh` with PR access. |
 | `bootstrap-github` | Git checkout with an `origin` remote, authenticated `gh`, a configured repository identity, and files and permissions for the selected scopes. Use a GitHub CLI with `gh api --paginate --slurp` support for list operations. |
@@ -121,8 +121,7 @@ and in the generated quoted workflow strings.
 - A configuration error identifies the file and field, including the index
   for an invalid list item. Fix that file before retrying.
 - For an unknown option or missing value, check `orbi-dev-tools <command> --help`.
-  Only `bootstrap-github` implements a toolkit preview. `init-github --dry-run`
-  fails before writing files.
+  Both `init-github` and `bootstrap-github` support `--dry-run`.
 - For `Cannot run` or `ENOENT`, check the working directory, installed commands
   and PATH in the same shell or hook. For a nonzero Git or GitHub CLI exit,
   check `git status`, the remote and `gh auth status` as applicable.
@@ -169,12 +168,57 @@ relying on generated release automation (tracked in #8).
 Run `orbi-dev-tools init-github` after setting `github.owner` and
 `github.repositoryName` in `.orbi-dev-tools.json`. It creates a complete,
 versioned `.github/` baseline without overwriting any existing file. Use
-`--force` only when you intentionally want to replace a generated file.
+`--force` only when you intend to replace **all differing files** at template
+paths. Files that already match are left untouched, even with `--force`.
 
 The baseline includes issue forms, PR template, CODEOWNERS, Dependabot, label
 definitions, milestone and project definitions, labeler configuration, and CI,
 PR-title, release-please, labeler, and stale workflows. Add application- and
 language-specific checks, labels, and ownership paths locally afterwards.
+
+### Preview and apply
+
+Start with the local files. Preview reads the project and bundled templates
+without creating directories, writing files or calling GitHub.
+
+```sh
+orbi-dev-tools init-github --dry-run
+orbi-dev-tools init-github
+orbi-dev-tools init-github --force --dry-run
+```
+
+Once you have reviewed the local configuration, preview a separate GitHub
+operation. This step requires authenticated reads. Omit `--dry-run` to apply
+the selected changes.
+
+```sh
+orbi-dev-tools bootstrap-github --only labels,milestones --dry-run
+orbi-dev-tools bootstrap-github --only labels,milestones
+```
+
+Each command prints the target, scopes, operations and counts. Check the mode
+before interpreting the output. Only a `COMPLETED` line confirms a write.
+
+| Operation | Meaning |
+|---|---|
+| `CREATE` | Add a missing file or resource. Dependent operations identify what must be created first. |
+| `UPDATE` | Change a managed resource or replace a differing local file with `--force`. |
+| `PRESERVE` | Keep a customized file or existing Project field. |
+| `SKIP` | The resource already matches or the selection is empty. |
+| `MANUAL` | Follow the Project instructions yourself. The CLI leaves these steps untouched. |
+| `CONFLICT` | Resolve a blocked path or ambiguous resource before applying any changes. |
+
+Preview and execution use the same planner. Each invocation starts fresh.
+No plan is saved between commands. Before the first write, the CLI repeats
+discovery and stops if the target or planned state has changed. Local writes
+also recheck the file immediately before writing. Linked paths and non-file
+destinations block local generation even with `--force`.
+
+These checks do not lock GitHub or the filesystem. Avoid concurrent edits.
+If a write fails, the CLI stops, reports the failed and pending operations
+and exits unsuccessfully. Earlier writes remain in place. Inspect the failed
+resource, resolve the cause and repeat the same preview. Matching resources
+will be skipped on retry. Review any manual steps separately.
 
 ## Commands
 
@@ -200,7 +244,8 @@ repository. Project operations use its owner and the resolved node IDs.
 
 Choose persistent scopes in `github.bootstrap` or use `--only` for one run.
 The comma-separated list **replaces** the configured selection. For example,
-the following preview requires only the labels file and repository discovery.
+the following preview requires the labels file, repository discovery and
+read access to the repository's labels.
 Applying it needs label write access. It leaves Projects and repository
 policies untouched even if the configuration selects them.
 
@@ -274,7 +319,8 @@ The configured labels file must
 contain a `labels` array; each entry needs a nonempty string `name`, a quoted
 six-digit hexadecimal `color` (without `#`), and a string `description`.
 Use `labels: []` to skip labels intentionally. Invalid definitions stop bootstrap
-before any GitHub changes. Preview lists the selected labels.
+before any GitHub changes. Preview compares names, colors and descriptions.
+Bootstrap leaves labels outside the selected definitions untouched.
 
 #### Milestones
 

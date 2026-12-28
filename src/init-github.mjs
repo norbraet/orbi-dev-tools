@@ -1,61 +1,92 @@
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseOptions } from "./arguments.mjs";
-import { renderProject } from "./github-project.mjs";
 import { loadConfig } from "./config.mjs";
+import { renderProject } from "./github-project.mjs";
+import { createPlan } from "./plan.mjs";
+import { runPlan } from "./plan-execution.mjs";
 
-const packageDirectory = dirname(fileURLToPath(import.meta.url));
-const templateDirectory = join(packageDirectory, "../templates/github");
+const templates = fileURLToPath(new URL("../templates/github/", import.meta.url));
 
-function copyDirectory(source, target, options) {
-  const { replacements, projectName, force } = options;
-  for (const entry of readdirSync(source, { withFileTypes: true })) {
-    const sourcePath = join(source, entry.name);
-    const targetPath = join(target, entry.name);
-    if (entry.isDirectory()) {
-      copyDirectory(sourcePath, targetPath, options);
-      continue;
+function render(name, { github, branches }) {
+  const template = readFileSync(join(templates, name), "utf8");
+  if (name === "project.yml") return renderProject(template, github.projectName);
+  const replacements = {
+    HOST: github.host,
+    OWNER: github.owner,
+    INTEGRATION_BRANCH: branches.integration,
+    RELEASE_BRANCH: branches.release,
+    REPOSITORY: github.repositoryName,
+  };
+  return Object.entries(replacements).reduce(
+    (result, [key, value]) => result.replaceAll(`{{${key}}}`, () => value), template,
+  );
+}
+
+// Check each component before reading through it, including dangling links.
+function inspect(root, name) {
+  let path = root;
+  const parts = name.split(sep);
+  for (const [index, part] of parts.entries()) {
+    path = join(path, part);
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (stat.isSymbolicLink()) throw new Error("Symbolic link at " + path);
+    if (index < parts.length - 1) {
+      if (!stat.isDirectory()) throw new Error("Expected directory at " + path);
+    } else if (!stat.isFile() || stat.nlink > 1) {
+      throw new Error("Expected a regular, unlinked file at " + path);
     }
-    if (existsSync(targetPath) && !force) {
-      console.log(`Skipped existing ${relative(process.cwd(), targetPath)}`);
-      continue;
-    }
-    const template = readFileSync(sourcePath, "utf8");
-    const content = sourcePath === join(templateDirectory, "project.yml")
-      ? renderProject(template, projectName)
-      : Object.entries(replacements).reduce(
-          (result, [placeholder, value]) => result.replaceAll(`{{${placeholder}}}`, () => value),
-          template,
-        );
-    mkdirSync(dirname(targetPath), { recursive: true });
-    writeFileSync(targetPath, content);
-    console.log(`Created ${relative(process.cwd(), targetPath)}`);
+  }
+  return readFileSync(path);
+}
+
+function planFile(add, root, name, content, force) {
+  const resource = name.split(sep).join("/");
+  let before;
+  try {
+    before = inspect(root, name);
+  } catch (error) {
+    add("local", "conflict", resource, { reason: error.message });
+    return;
+  }
+  const state = { before, content };
+  if (before?.equals(Buffer.from(content))) {
+    add("local", "skip", resource, { state, reason: "Already up to date" });
+  } else if (before && !force) {
+    add("local", "preserve", resource, { state, reason: "Existing file differs from template" });
+  } else {
+    add("local", before ? "update" : "create", resource, {
+      state,
+      reason: before ? "Replace existing content" : undefined,
+      apply() {
+        const current = inspect(root, name);
+        if (before ? !current || !before.equals(current) : current !== null) {
+          throw new Error("File changed after planning");
+        }
+        const path = join(root, name);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, content, { flag: before ? "w" : "wx" });
+      },
+    });
   }
 }
 
-export async function initializeGitHub(arguments_) {
-  const { values } = parseOptions(arguments_, { force: { type: "boolean" } });
-  const { config, root } = loadConfig(process.cwd(), { requireRepository: true });
-  copyDirectory(
-    templateDirectory,
-    join(root, ".github"),
-    {
-      force: values.force,
-      projectName: config.github.projectName,
-      replacements: {
-        HOST: config.github.host,
-        OWNER: config.github.owner,
-        INTEGRATION_BRANCH: config.branches.integration,
-        RELEASE_BRANCH: config.branches.release,
-        REPOSITORY: config.github.repositoryName,
-      },
-    },
-  );
+export function planInitialization({ cwd = process.cwd(), force = false } = {}) {
+  return createPlan(add => {
+    const { config, root } = loadConfig(cwd, { requireRepository: true });
+    const { host, owner, repositoryName } = config.github;
+    for (const entry of readdirSync(templates, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const name = relative(templates, join(entry.parentPath, entry.name));
+      planFile(add, root, join(".github", name), render(name, config), force);
+    }
+    return { target: `${host}/${owner}/${repositoryName} (${root})`, scopes: ["local"] };
+  });
+}
+
+export async function initializeGitHub(args) {
+  const { values } = parseOptions(args, { force: { type: "boolean" }, "dry-run": { type: "boolean" } });
+  return runPlan(planInitialization({ force: values.force }), values["dry-run"]);
 }

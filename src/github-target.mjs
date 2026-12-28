@@ -36,8 +36,7 @@ export function verifyTarget(root, github, scopes, execute = run) {
   const origin = execute("git", ["remote", "get-url", "origin"], options);
   check(identity(origin, "origin"), "origin");
   // Resolve the checkout independently. A fork may have an upstream gh default.
-  const fields = ["url", "nameWithOwner"];
-  if (scopes.has("project")) fields.push("id");
+  const fields = ["url", "nameWithOwner", "id"];
   if (scopes.has("default-branch")) fields.push("defaultBranchRef");
   if (scopes.has("discussions")) fields.push("hasDiscussionsEnabled");
   const view = JSON.parse(execute("gh", [
@@ -45,14 +44,13 @@ export function verifyTarget(root, github, scopes, execute = run) {
   ], { ...options, env: { GH_REPO: "", GH_PROMPT_DISABLED: "1" } }));
   check(identity(view?.url, "gh repo view"), "gh repo view");
   check(`${host}/${view.nameWithOwner}`.toLowerCase(), "gh repo view");
-  if (scopes.has("project") && !view.id) throw new Error("Missing GitHub repository ID.");
+  if (!view.id) throw new Error("Missing GitHub repository ID.");
   if (scopes.has("default-branch") && !view.defaultBranchRef?.name) {
     throw new Error("Cannot verify current default branch.");
   }
   if (scopes.has("discussions") && typeof view.hasDiscussionsEnabled !== "boolean") {
     throw new Error("Cannot verify Discussions settings.");
   }
-  console.log(`Verified GitHub target: ${target}`);
 
   const env = { GH_HOST: host, GH_REPO: target, GH_PROMPT_DISABLED: "1" };
   function gh(args, input) {

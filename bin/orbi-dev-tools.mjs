@@ -26,7 +26,7 @@ Commands:
   create-pr [--base <branch>] [gh pr create options]
   promote-release [gh pr create options]
   bootstrap-github [--only <scope,scope,...>] [--dry-run] (default: github.bootstrap or labels)
-  init-github [--force]
+  init-github [--force] [--dry-run]
 
 Configuration: .orbi-dev-tools.json in the current project or a parent directory.`);
 }

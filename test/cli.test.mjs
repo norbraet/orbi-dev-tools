@@ -29,10 +29,16 @@ function fixture(t) {
   };
 }
 
-test("unsupported preview, typos and extra arguments cannot generate files", (t) => {
+test("offline previews, typos and extra arguments never generate files", (t) => {
   const { config, run } = fixture(t);
   writeFileSync(config, JSON.stringify({ github: { owner: "example", repositoryName: "sample" } }));
-  for (const args of [["--dry-run"], ["--force", "--dry-run"], ["--froce"], ["extra"], ["--force=false"]]) {
+  for (const args of [["--dry-run"], ["--force", "--dry-run"]]) {
+    const result = run("init-github", ...args);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /CREATE .*project.yml/);
+    assert.match(result.stdout, /No changes were made/);
+  }
+  for (const args of [["--froce"], ["extra"], ["--force=false"]]) {
     const result = run("init-github", ...args);
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /option|argument/i);
