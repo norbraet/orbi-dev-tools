@@ -12,18 +12,7 @@ export const workflows = {
 };
 
 export function validateCapabilities({ branches, capabilities, github }) {
-  if (typeof capabilities.githubFiles !== "boolean") {
-    throw new Error("Invalid capabilities.githubFiles: use true or false.");
-  }
   const selected = capabilities.workflows;
-  if (!Array.isArray(selected)) {
-    throw new Error("Invalid capabilities.workflows: use a list or [] to disable.");
-  }
-  for (const [index, name] of selected.entries()) {
-    if (typeof name !== "string" || !Object.hasOwn(workflows, name) || selected.indexOf(name) !== index) {
-      throw new Error(`Invalid capabilities.workflows[${index}]: select unique names from ${Object.keys(workflows).join(", ")}.`);
-    }
-  }
   if (selected.includes("labeler") && !capabilities.githubFiles) {
     throw new Error("Invalid capabilities.workflows: labeler needs capabilities.githubFiles for labeler.yml.");
   }

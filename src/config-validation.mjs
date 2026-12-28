@@ -1,5 +1,4 @@
 import { win32 } from "node:path";
-import { validateScopes } from "./bootstrap-options.mjs";
 
 function invalid(field, expected) {
   throw new Error(`Invalid ${field}: ${expected}.`);
@@ -11,17 +10,6 @@ function text(field, value) {
     /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value)
   ) {
     invalid(field, "use a nonempty single line without surrounding whitespace");
-  }
-}
-
-function list(field, values, validate = text) {
-  if (!Array.isArray(values)) invalid(field, "use an array of strings");
-  const seen = new Set();
-  for (const [index, value] of values.entries()) {
-    const item = `${field}[${index}]`;
-    validate(item, value);
-    if (seen.has(value)) invalid(item, "remove the duplicate entry");
-    seen.add(value);
   }
 }
 
@@ -40,48 +28,23 @@ export function validateBranch(field, value) {
 }
 
 function filePath(field, value) {
-  text(field, value);
   const parts = value.split(/[\\/]/);
   if (win32.parse(value).root || parts.includes("..") || ["", "."].includes(parts.at(-1))) {
     invalid(field, "use a project-relative file path without '..'");
   }
 }
 
-export function validateFields(field, value, defaults) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    invalid(field || "configuration", "use a JSON object");
-  }
-  for (const key of Object.keys(value)) {
-    if (!Object.hasOwn(defaults, key)) {
-      const location = field ? `${field}.${key}` : key;
-      if (location === "github.requiredStatusChecks") {
-        invalid(location, "remove this setting and any rulesets scope from github.bootstrap. " +
-          "Manage required checks in GitHub Settings → Rules");
-      }
-      invalid(location, `unknown setting, remove it or choose from ${Object.keys(defaults).join(", ")}`);
-    }
-  }
-}
-
 function validateStale(stale) {
-  if (typeof stale.enabled !== "boolean") invalid("github.stale.enabled", "use true or false");
   for (const key of ["issues", "pullRequests"]) {
     const path = "github.stale." + key;
     const policy = stale[key];
-    for (const field of ["daysBeforeStale", "daysBeforeClose"]) {
-      const days = policy[field];
-      if (!Number.isSafeInteger(days) || (days !== -1 && days < 1)) {
-        invalid(path + "." + field, "use a positive whole number of days or -1 to disable");
-      }
-    }
     if (policy.daysBeforeStale === -1 && policy.daysBeforeClose !== -1) {
       invalid(path + ".daysBeforeClose", "disable closure when inactivity tracking is off");
     }
-    if (typeof policy.notify !== "boolean") invalid(path + ".notify", "use true or false");
   }
   const names = new Set();
-  list("github.stale.exemptLabels", stale.exemptLabels, (path, label) => {
-    text(path, label);
+  stale.exemptLabels.forEach((label, index) => {
+    const path = `github.stale.exemptLabels[${index}]`;
     if (label.includes(",") || label.includes("${{")) {
       invalid(path, "use a literal label without commas or workflow expressions");
     }
@@ -99,31 +62,16 @@ function validateBranches({ integration, release, protected: protectedBranches, 
       (integration === release || integration.startsWith(`${release}/`) || release.startsWith(`${integration}/`))) {
     invalid("branches.integration", "choose distinct, non-overlapping names for branches.integration and branches.release");
   }
-  list("branches.protected", protectedBranches, validateBranch);
+  protectedBranches.forEach((branch, index) => validateBranch(`branches.protected[${index}]`, branch));
 }
 
-export function validateConfig({ branches, commits, pullRequests, github, schemaVersion }, { requireRepository = false } = {}) {
+export function validateConfig({ branches, pullRequests, github }, { requireRepository = false } = {}) {
   validateBranches(branches);
   validateStale(github.stale);
-  list("commits.allowedTypes", commits.allowedTypes, (field, value) => {
-    text(field, value);
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/.test(value)) {
-      invalid(field, "use a commit type such as feat or build-tools");
-    }
-  });
-  if (!commits.allowedTypes.length) invalid("commits.allowedTypes", "include at least one commit type");
-
   filePath("pullRequests.template", pullRequests.template);
-  if (typeof pullRequests.requireIssueBranchPrefix !== "boolean") {
-    invalid("pullRequests.requireIssueBranchPrefix", "use true or false");
-  }
   for (const key of ["labelsFile", "milestonesFile", "projectFile"]) {
     filePath(`github.${key}`, github[key]);
   }
-  if (!(schemaVersion === 1 && Array.isArray(github.bootstrap) && github.bootstrap.length === 0)) {
-    validateScopes(github.bootstrap);
-  }
-  text("github.host", github.host);
   if (github.host.length > 253 || github.host.split(".").some(
     part => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part),
   )) {
@@ -131,22 +79,14 @@ export function validateConfig({ branches, commits, pullRequests, github, schema
   }
 
   const { owner, repositoryName, projectName } = github;
-  if (requireRepository || owner !== undefined) {
-    if (typeof owner !== "string" || !/^[a-z0-9][a-z0-9_-]*$/i.test(owner) ||
-        owner.toLowerCase() === "your-github-user-or-organization") {
-      invalid("github.owner", "set your GitHub user or organization login without @");
-    }
+  if ((requireRepository && owner === undefined) || owner?.toLowerCase() === "your-github-user-or-organization") {
+    invalid("github.owner", "set your GitHub user or organization login without @");
   }
-  if (requireRepository || repositoryName !== undefined) {
-    if (typeof repositoryName !== "string" || !/^[a-z0-9_.-]+$/i.test(repositoryName) ||
-        [".", "..", "your-repository-name", "repository-name"].includes(repositoryName.toLowerCase())) {
-      invalid("github.repositoryName", "set the repository name without the owner or URL");
-    }
+  if ((requireRepository && repositoryName === undefined) ||
+      [".", "..", "your-repository-name", "repository-name"].includes(repositoryName?.toLowerCase())) {
+    invalid("github.repositoryName", "set the repository name without the owner or URL");
   }
-  if (projectName !== undefined) {
-    text("github.projectName", projectName);
-    if (projectName === "Your Project Delivery") {
-      invalid("github.projectName", "replace the example project title or omit the setting");
-    }
+  if (projectName === "Your Project Delivery") {
+    invalid("github.projectName", "replace the example project title or omit the setting");
   }
 }

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { validateBranch, validateConfig, validateFields } from "./config-validation.mjs";
-import { validateScopes } from "./bootstrap-options.mjs";
+import { validateBranch, validateConfig } from "./config-validation.mjs";
+import { defaultProfile, validateStructure, validateScopes } from "./config-schema.mjs";
 import { validateCapabilities } from "./capabilities.mjs";
 
 export const defaultConfig = Object.freeze({
@@ -56,7 +56,7 @@ const profiles = {
 const versionOne = {
   ...defaultConfig,
   schemaVersion: 1,
-  profile: "minimal",
+  profile: defaultProfile,
   branches: { ...defaultConfig.branches, strategy: "single" },
   github: { ...defaultConfig.github, bootstrap: [] },
   capabilities: { githubFiles: false, workflows: [] },
@@ -65,7 +65,6 @@ const versionOne = {
 // Walk the known shape, so an invalid section cannot replace a whole subtree.
 // Arrays are values, including an explicit empty array.
 function merge(defaults, preset, project, origins, prefix = "") {
-  validateFields(prefix, project, defaults);
   const result = {};
   for (const [key, fallback] of Object.entries(defaults)) {
     const path = prefix ? prefix + "." + key : key;
@@ -82,25 +81,13 @@ function merge(defaults, preset, project, origins, prefix = "") {
 }
 
 function resolveSettings(project, options) {
+  validateStructure(project);
   const version = project?.schemaVersion;
-  if (version !== undefined && version !== 1) {
-    throw new Error("Invalid schemaVersion: use integer 1 after migrating the file or install a compatible CLI.");
-  }
-  if (!version && (project?.profile !== undefined || project?.capabilities !== undefined ||
-      project?.branches?.strategy !== undefined)) {
-    throw new Error("Invalid schemaVersion: add schemaVersion 1 to use profile, capabilities or branches.strategy.");
-  }
-  const profile = project?.profile === undefined ? "minimal" : project.profile;
-  if (typeof profile !== "string" || !Object.hasOwn(profiles, profile)) {
-    throw new Error("Invalid profile: select minimal or solo.");
-  }
+  const profile = project.profile ?? versionOne.profile;
   const origins = {};
   const config = merge(version ? versionOne : defaultConfig, version ? profiles[profile] : {}, project, origins);
   if (version === 1) {
     const branches = config.branches;
-    if (!["single", "promotion"].includes(branches.strategy)) {
-      throw new Error("Invalid branches.strategy: choose single or promotion.");
-    }
     if (branches.strategy === "single") {
       if (project.branches?.integration !== undefined) {
         throw new Error("Invalid branches.integration: omit it for single or select promotion.");

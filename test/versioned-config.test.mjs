@@ -6,7 +6,6 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import Ajv from "ajv";
-import { bootstrapScopes } from "../src/bootstrap-options.mjs";
 import { workflows } from "../src/capabilities.mjs";
 import { loadConfig, resolveConfig } from "../src/config.mjs";
 import { planInitialization } from "../src/init-github.mjs";
@@ -41,12 +40,63 @@ test("packaged schema and resolver accept both examples and agree on supported s
     assert.ok(validate(example), JSON.stringify(validate.errors));
     assert.equal(resolveConfig(example).schemaVersion, 1);
   }
-  const { capabilities, github } = schema.properties;
+  const { capabilities } = schema.properties;
   assert.deepEqual(capabilities.properties.workflows.items.enum, Object.keys(workflows));
-  assert.deepEqual(github.properties.bootstrap.items.enum, bootstrapScopes);
   for (const bad of [{}, { schemaVersion: 2 }, { schemaVersion: 1, profile: "team" },
     { schemaVersion: 1, github: { stale: { issues: { typo: true } } } }]) {
     assert.equal(validate(bad), false);
+  }
+});
+
+test("the packaged schema and CLI reject the same structural errors without exposing values", t => {
+  const validate = new Ajv({ strict: true }).compile(JSON.parse(readFileSync(join(examples, "schema-v1.json"))));
+  const f = fixture(t, {});
+  for (const [input, path] of [
+    [{ profile: "unsupported" }, "profile"],
+    [{ capabilities: { workflows: ["ci", "ci"] } }, "capabilities.workflows[1]"],
+    [{ github: { stale: { issues: { notify: "false" } } } }, "github.stale.issues.notify"],
+    [{ github: { stale: { issues: { daysBeforeClose: 2 ** 53 } } } }, "github.stale.issues.daysBeforeClose"],
+    [{ github: { projectName: "project\tname" } }, "github.projectName"],
+    [{ github: { token: "ghp_private_value" } }, "github.token"],
+    [{ github: { bootstrap: ["labels", "ghp_private_value"] } }, "github.bootstrap[1]"],
+  ]) {
+    const project = { schemaVersion: 1, ...input };
+    assert.equal(validate(project), false, path);
+    f.write(input);
+    const result = f.run("config", "show", "--only", "labels");
+    assert.equal(result.status, 1, path);
+    assert.ok(result.stderr.includes("Invalid " + path + ":"), result.stderr);
+    assert.doesNotMatch(result.stderr + result.stdout, /ghp_private_value/);
+    assert.deepEqual(JSON.parse(readFileSync(f.file)), project);
+  }
+});
+
+test("project checks reject structurally valid but conflicting settings", () => {
+  const validate = new Ajv().compile(JSON.parse(readFileSync(join(examples, "schema-v1.json"))));
+  for (const [input, error] of [
+    [{ branches: { strategy: "single", integration: "next" } }, /branches.integration/],
+    [{ capabilities: { workflows: ["labeler"] } }, /capabilities.githubFiles/],
+    [{ github: { labelsFile: "../outside.yml" } }, /github.labelsFile/],
+    [{ github: { stale: { issues: { daysBeforeStale: -1, daysBeforeClose: 2 } } } }, /daysBeforeClose/],
+  ]) {
+    const project = { schemaVersion: 1, ...input };
+    assert.equal(validate(project), true);
+    assert.throws(() => resolveConfig(project), error);
+  }
+});
+
+test("alternating legacy and current files preserves input, defaults and migration guidance", () => {
+  const v1 = { schemaVersion: 1, github: { bootstrap: [], stale: { enabled: false } } };
+  const snapshot = structuredClone(v1);
+  const legacy = { github: { bootstrap: ["labels"] } };
+  for (let i = 0; i < 2; i++) {
+    assert.equal(resolveConfig(v1).profile, "minimal");
+    assert.equal(resolveConfig(legacy).profile, undefined);
+    assert.throws(() => resolveConfig({ github: { bootstrap: [] } }), /github.bootstrap: select/);
+    assert.throws(() => resolveConfig({ capabilities: {} }), /add schemaVersion 1/);
+    assert.throws(() => resolveConfig({ ...v1, github: { requiredStatusChecks: [] } }), /GitHub Settings/);
+    assert.deepEqual(v1, snapshot);
+    assert.deepEqual(legacy, { github: { bootstrap: ["labels"] } });
   }
 });
 
