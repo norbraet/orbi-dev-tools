@@ -12,6 +12,7 @@ Check the [CLI documentation](../../README.md) for what ships today.
 | [0004](0004-provider-independent-agent-support.md) | Accepted | Can the workflow run without an AI provider? |
 | [0005](0005-versioned-configuration.md) | Accepted | How does Orbi resolve project settings reproducibly? |
 | [0006](0006-capability-selection.md) | Accepted | What does selecting a capability allow Orbi to do? |
+| [0007](0007-cli-output-contract.md) | Accepted | How can people, CI and agents interpret the same command outcome? |
 
 Records 0001–0004 capture the direction agreed in
 [#46](https://github.com/norbraet/orbi-dev-tools/issues/46) and

@@ -1,5 +1,5 @@
-export function printPlan({ target, scopes, operations }, preview) {
-  console.log(`Repository: ${target}`);
+export function printPlan({ target, root, scopes, operations, discoveryIncomplete }, preview) {
+  console.log(`Repository: ${target}` + (root ? " (" + root + ")" : ""));
   console.log(`Scopes: ${scopes.join(", ")}`);
   console.log(preview ? "Mode: dry run" : "Mode: apply");
   const counts = new Map();
@@ -14,8 +14,10 @@ export function printPlan({ target, scopes, operations }, preview) {
   if (counts.size) {
     console.log("Summary: " + [...counts].map(([key, count]) => count + " " + key).join(", "));
   }
-  if (!counts.has("create") && !counts.has("update") && !counts.has("conflict")) {
+  if (discoveryIncomplete) {
+    console.log("Discovery incomplete. No changes were made.");
+  } else if (!counts.has("create") && !counts.has("update") && !counts.has("conflict")) {
     console.log("No changes required.");
   }
-  if (preview) console.log("No changes were made.");
+  if (preview && !discoveryIncomplete) console.log("No changes were made.");
 }

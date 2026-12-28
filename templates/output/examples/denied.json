@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "command": "bootstrap-github",
+  "mode": "preview",
+  "status": "blocked",
+  "target": null,
+  "result": null,
+  "warnings": [],
+  "errors": [
+    {
+      "code": "GITHUB_PERMISSION_DENIED",
+      "message": "GitHub denied access.",
+      "remedy": "Check the account and permissions on the selected GitHub resource.",
+      "retryable": false
+    }
+  ]
+}

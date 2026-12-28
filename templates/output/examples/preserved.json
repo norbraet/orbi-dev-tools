@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "command": "init-github",
+  "mode": "preview",
+  "status": "success",
+  "target": {
+    "repository": "github.com/example/demo"
+  },
+  "result": {
+    "scopes": [
+      "local"
+    ],
+    "operations": [
+      {
+        "id": "local:1",
+        "scope": "local",
+        "action": "preserve",
+        "resource": ".github/labels.yml",
+        "dependsOn": []
+      }
+    ],
+    "completed": [],
+    "failed": null,
+    "pending": []
+  },
+  "warnings": [],
+  "errors": []
+}

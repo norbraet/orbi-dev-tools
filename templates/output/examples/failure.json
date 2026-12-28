@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "command": "config validate",
+  "mode": "read",
+  "status": "failure",
+  "target": null,
+  "result": null,
+  "warnings": [],
+  "errors": [
+    {
+      "code": "CONFIG_INVALID",
+      "field": "github.stale.enabled",
+      "message": "Invalid github.stale.enabled: must be boolean.",
+      "remedy": "Correct the indicated setting and run config validate.",
+      "retryable": false
+    }
+  ]
+}

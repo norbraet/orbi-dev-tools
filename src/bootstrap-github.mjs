@@ -9,6 +9,7 @@ import { readProject } from "./github-project.mjs";
 import { verifyTarget } from "./github-target.mjs";
 import { createPlan } from "./plan.mjs";
 import { runPlan } from "./plan-execution.mjs";
+import { problem } from "./diagnostics.mjs";
 
 function prepareLabels(client, labels, add) {
   if (!labels.length) return add("labels", "skip", "Empty label list");
@@ -74,7 +75,7 @@ export function planBootstrap({ cwd = process.cwd(), execute, selected } = {}) {
     const { config, root } = loadConfig(cwd, { requireRepository: true, selected });
     const { github } = config;
     const scopes = new Set(github.bootstrap);
-    if (!scopes.size) throw new Error("No bootstrap scopes selected. Specify --only or set github.bootstrap.");
+    if (!scopes.size) throw problem("INPUT_REQUIRED", "No bootstrap scopes selected. Specify --only or set github.bootstrap.", "github.bootstrap");
     const labels = scopes.has("labels") && readLabels(resolve(root, github.labelsFile));
     const milestones = scopes.has("milestones") && readMilestones(resolve(root, github.milestonesFile));
     const project = scopes.has("project") && readProject(resolve(root, github.projectFile), { includeManual: true });
@@ -90,8 +91,9 @@ export function planBootstrap({ cwd = process.cwd(), execute, selected } = {}) {
   });
 }
 
+export const bootstrapOptions = { "dry-run": { type: "boolean" }, only: { type: "string" } };
+
 export async function bootstrapGitHub(args, options = {}) {
-  const { values } = parseOptions(args, { "dry-run": { type: "boolean" }, only: { type: "string" } });
-  const plan = planBootstrap({ ...options, selected: values.only?.split(",") });
-  return runPlan(plan, values["dry-run"]);
+  const { values } = parseOptions(args, bootstrapOptions);
+  return runPlan(planBootstrap({ ...options, selected: values.only?.split(",") }), values["dry-run"]);
 }
