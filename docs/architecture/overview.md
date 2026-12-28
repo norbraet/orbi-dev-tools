@@ -61,6 +61,9 @@ to run imported code or change remote resources.
 
 ## Ownership model
 
+For board transitions, exceptions and a weekly review, follow the
+[project management playbook](../PROJECT-MANAGEMENT.md).
+
 Give each fact one authoritative home. Other views should link to it or derive
 from it. When two sources disagree, report the discrepancy before changing either.
 
@@ -99,8 +102,8 @@ conflicts before migrating. A permission error is never evidence that a field is
 | In Review | Reviewers can evaluate the proposed outcome. | Resolve feedback and verify the Definition of Done. |
 | Done | The agreed outcome is delivered. | Link the evidence. Track publication separately when applicable. |
 
-On the current Orbi board, new work can enter Backlog with an intake marker
-until triaged. A separate Inbox column is optional.
+On the current Orbi board, new work enters Backlog. Record the triage
+decision in the issue so intake needs no extra column or label.
 
 **Attention is independent of progress.** An issue can be Ready and carry
 `attention: stale`. An implementation can be In Progress and blocked on a

@@ -8,6 +8,9 @@ for the five areas of Orbi, who owns each decision, and how work moves from
 an idea to a verified release. The [decision log](docs/adr/README.md)
 explains why Orbi follows these conventions and how to change them.
 
+Use the [project management playbook](docs/PROJECT-MANAGEMENT.md) to
+triage issues, choose ready work and verify delivery across multiple PRs.
+
 ## Install in a project
 
 The package is configured for public distribution on npmjs.com. After the first
