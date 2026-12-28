@@ -72,7 +72,7 @@ function validateBranches({ integration, release, protected: protectedBranches }
   list("branches.protected", protectedBranches, validateBranch);
 }
 
-export function validateConfig({ branches, commits, pullRequests, github }, { requireRepository = false, generating = false } = {}) {
+export function validateConfig({ branches, commits, pullRequests, github }, { requireRepository = false } = {}) {
   validateBranches(branches);
   list("commits.allowedTypes", commits.allowedTypes, (field, value) => {
     text(field, value);
@@ -115,10 +115,6 @@ export function validateConfig({ branches, commits, pullRequests, github }, { re
     text("github.projectName", projectName);
     if (projectName === "Your Project Delivery") {
       invalid("github.projectName", "replace the example project title or omit the setting");
-    }
-    // The current project template inserts the title as a plain scalar.
-    if (generating && /:(?:\s|$)|(?:^|\s)#/.test(projectName)) {
-      invalid("github.projectName", "use a plain title without a mapping separator or YAML comment");
     }
   }
 }

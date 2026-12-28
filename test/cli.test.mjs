@@ -49,7 +49,7 @@ test("generation requires a configured repository before writing files", (t) => 
     [{ owner: "example" }, "github.repositoryName"],
     [{ owner: "example", repositoryName: "your-repository-name" }, "github.repositoryName"],
     [{ owner: "example", repositoryName: "sample", projectName: "Your Project Delivery" }, "github.projectName"],
-    [{ owner: "example", repositoryName: "sample", projectName: "Team: Platform" }, "github.projectName"],
+    [{ owner: "example", repositoryName: "sample", projectName: "Team\nPlatform" }, "github.projectName"],
   ]) {
     writeFileSync(config, JSON.stringify({ github }));
     const result = run("init-github", "--force");
