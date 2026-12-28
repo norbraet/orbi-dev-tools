@@ -1,4 +1,5 @@
 import { win32 } from "node:path";
+import { validateScopes } from "./bootstrap-options.mjs";
 
 function invalid(field, expected) {
   throw new Error(`Invalid ${field}: ${expected}.`);
@@ -71,7 +72,7 @@ function validateBranches({ integration, release, protected: protectedBranches }
   list("branches.protected", protectedBranches, validateBranch);
 }
 
-export function validateConfig({ branches, commits, pullRequests, github }, { requireRepository = false } = {}) {
+export function validateConfig({ branches, commits, pullRequests, github }, { requireRepository = false, generating = false } = {}) {
   validateBranches(branches);
   list("commits.allowedTypes", commits.allowedTypes, (field, value) => {
     text(field, value);
@@ -89,6 +90,13 @@ export function validateConfig({ branches, commits, pullRequests, github }, { re
     filePath(`github.${key}`, github[key]);
   }
   validateRequiredStatusChecks(github.requiredStatusChecks);
+  validateScopes(github.bootstrap);
+  text("github.host", github.host);
+  if (github.host.length > 253 || github.host.split(".").some(
+    part => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part),
+  )) {
+    invalid("github.host", "set a hostname such as github.com without a protocol or path");
+  }
 
   const { owner, repositoryName, projectName } = github;
   if (requireRepository || owner !== undefined) {
@@ -109,7 +117,7 @@ export function validateConfig({ branches, commits, pullRequests, github }, { re
       invalid("github.projectName", "replace the example project title or omit the setting");
     }
     // The current project template inserts the title as a plain scalar.
-    if (requireRepository && /:(?:\s|$)|(?:^|\s)#/.test(projectName)) {
+    if (generating && /:(?:\s|$)|(?:^|\s)#/.test(projectName)) {
       invalid("github.projectName", "use a plain title without a mapping separator or YAML comment");
     }
   }

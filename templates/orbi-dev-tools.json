@@ -9,6 +9,8 @@
     "requireIssueBranchPrefix": true
   },
   "github": {
+    "host": "github.com",
+    "bootstrap": ["labels"],
     "owner": "your-github-user-or-organization",
     "repositoryName": "your-repository-name",
     "projectName": "Your Project Delivery",

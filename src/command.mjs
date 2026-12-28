@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 export function run(
   command,
   arguments_,
-  { cwd = process.cwd(), dryRun = false, capture = false, env } = {},
+  { cwd = process.cwd(), dryRun = false, capture = false, env, input } = {},
 ) {
   if (dryRun) {
     console.log(
@@ -13,6 +13,7 @@ export function run(
   }
   const result = spawnSync(command, arguments_, {
     cwd,
+    input,
     encoding: "utf8",
     stdio: capture ? "pipe" : "inherit",
     env: { ...process.env, ...env },
@@ -23,8 +24,10 @@ export function run(
       : "";
     throw new Error(`Cannot run ${command}: ${result.error.message}${hint}`, { cause: result.error });
   }
-  if (result.status !== 0)
-    throw new Error(`${command} exited with status ${result.status}`);
+  if (result.status !== 0) {
+    const detail = capture && result.stderr?.trim();
+    throw new Error(`${command} exited with status ${result.status}${detail ? ": " + detail : ""}`);
+  }
   return capture ? result.stdout.trim() : "";
 }
 
