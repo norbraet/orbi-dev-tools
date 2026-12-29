@@ -15,7 +15,9 @@ export function inspectConfig(values, { cwd = process.cwd() }, show = false) {
     const value = path.split(".").reduce((object, key) => object[key], config);
     settings[path] = { value: value ?? null, origin };
   }
-  settings["create-pr.base"] = { value: base, origin: values.base ? "flag --base" : "branches.integration" };
+  settings["preview-pr.base"] = { value: base, origin: values.base ? "flag --base" : "branches.integration" };
+  // Keep the existing v1 key available to configuration inspection callers.
+  settings["create-pr.base"] = settings["preview-pr.base"];
   const selected = config.capabilities?.workflows ?? Object.keys(workflows);
   const effects = ["Local generation requires github.owner and github.repositoryName."];
   if (config.capabilities?.githubFiles ?? true) effects.push("Generate local GitHub definitions and templates.");

@@ -157,7 +157,7 @@ test("offline inspection explains flags without invoking Git, echoing credential
   const original = readFileSync(f.file);
   const show = f.run("config", "show", "--only", "labels", "--base", "next");
   assert.equal(show.status, 0, show.stderr);
-  assert.match(show.stdout, /create-pr.base = "next" \(flag --base\)/);
+  assert.match(show.stdout, /preview-pr.base = "next" \(flag --base\)/);
   assert.match(show.stdout, /github.bootstrap = \["labels"\] \(flag --only\)/);
   assert.match(show.stdout, /github.projectName = \[redacted\]/);
   assert.doesNotMatch(show.stdout + show.stderr, /private_value/);

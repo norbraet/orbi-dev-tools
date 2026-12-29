@@ -1,5 +1,4 @@
 import { parseArgs } from "node:util";
-import { validateBranch } from "../config/config-validation.mjs";
 import { problem } from "../diagnostics.mjs";
 
 export function parseOptions(args, options, allowPositionals = false) {
@@ -44,16 +43,15 @@ const prOptions = {
   web: { type: "boolean", short: "w" },
 };
 
-export function parsePullRequestOptions(args, { promotion = false } = {}) {
+export function parsePromotionOptions(args) {
   const { values, tokens } = parseOptions(args, prOptions);
-  if (promotion && (values.base || values.head)) {
+  if (values.base || values.head) {
     throw new Error("promote-release uses the configured branches. Remove --base and --head.");
   }
-  if (values.base) validateBranch("--base", values.base);
 
   const forwarded = [];
   for (const token of tokens) {
-    if (token.kind !== "option" || token.name === "base") continue;
+    if (token.kind !== "option") continue;
     if (token.inlineValue) {
       forwarded.push(`--${token.name}=${token.value}`);
     } else {
@@ -61,5 +59,5 @@ export function parsePullRequestOptions(args, { promotion = false } = {}) {
       if (token.value !== undefined) forwarded.push(token.value);
     }
   }
-  return { base: values.base, forwarded };
+  return forwarded;
 }
