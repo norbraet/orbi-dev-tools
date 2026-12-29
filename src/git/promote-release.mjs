@@ -1,12 +1,12 @@
-import { parsePullRequestOptions } from "../cli/arguments.mjs";
+import { parsePromotionOptions } from "../cli/arguments.mjs";
 import { loadConfig } from "../config/config.mjs";
 import { run } from "../command.mjs";
 
 export async function promoteRelease(arguments_) {
-  const { forwarded } = parsePullRequestOptions(arguments_, { promotion: true });
+  const forwarded = parsePromotionOptions(arguments_);
   const { config, root } = loadConfig();
   if (config.branches.strategy === "single") {
-    throw new Error("Promotion requires branches.strategy promotion. Use create-pr for a single branch.");
+    throw new Error("Promotion requires branches.strategy promotion. Use preview-pr and gh pr create for a single branch.");
   }
   const { integration, release } = config.branches;
   run("git", ["fetch", "origin", release, integration, "--quiet"], {

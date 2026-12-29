@@ -72,16 +72,19 @@ test("help and discovery preserve command coverage without loading project setti
   const help = run(["--help"]);
   assert.equal(help.status, 0, help.stderr);
   const lines = help.stdout.split(/\r?\n/).filter(line => line.startsWith("  "));
-  const textOnly = ["validate-commit-message", "forbid-protected-branch", "create-pr", "promote-release"];
+  const textOnly = ["validate-commit-message", "forbid-protected-branch", "promote-release"];
   const names = [...commands.map(([name]) => name), ...textOnly];
   assert.equal(lines.length, names.length);
   for (const name of names) {
     assert.ok(lines.some(line => line.trimStart() === name || line.trimStart().startsWith(name + " ")), name);
   }
   assert.equal(json(1, ["config", "validate"]).errors[0].code, "CONFIG_VERSION_UNSUPPORTED");
-  for (const cmd of [...textOnly, "constructor", "unknown"]) {
+  for (const cmd of [...textOnly, "create-pr", "constructor", "unknown"]) {
     assert.equal(json(2, [cmd]).errors[0].code, "COMMAND_UNSUPPORTED");
   }
+  const retired = run(["create-pr", "--draft"]);
+  assert.equal(retired.status, 2);
+  assert.match(retired.stderr, /Unknown command: create-pr/);
   assert.equal(json(2, ["config", "show", "--output-version=9"]).errors[0].code, "OUTPUT_VERSION_UNSUPPORTED");
   assert.equal(json(2, ["config", "show", "--typo"]).errors[0].code, "USAGE_INVALID");
   assert.equal(json(2, ["capabilities", "--json"]).errors[0].code, "USAGE_INVALID");
@@ -113,7 +116,8 @@ test("configuration output preserves types and origins and sanitizes both render
   config({ schemaVersion: 1, github: { projectName: "ghp_private" } });
   assert.equal(json(0, ["config", "validate"]).result.profile, "minimal");
   const { settings } = json(0, ["config", "show", "--base", "trunk"]).result;
-  assert.deepEqual(settings["create-pr.base"], { value: "trunk", origin: "flag --base" });
+  assert.deepEqual(settings["preview-pr.base"], { value: "trunk", origin: "flag --base" });
+  assert.deepEqual(settings["create-pr.base"], settings["preview-pr.base"]);
   assert.deepEqual(settings["github.bootstrap"].value, []);
   assert.equal(settings["github.stale.enabled"].value, false);
   assert.equal(settings["github.projectName"].value, "[redacted]");
@@ -161,7 +165,7 @@ test("a local conflict blocks every planned write and returns the same operation
 });
 
 test("PR preview works without a remote or gh and never alters the working tree", t => {
-  const { cwd, json } = fixture(t);
+  const { cwd, json, run } = fixture(t);
   const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
   git("init", "--quiet", "-b", "develop");
   git("config", "user.name", "Fixture");
@@ -175,11 +179,17 @@ test("PR preview works without a remote or gh and never alters the working tree"
   const before = git("status", "--porcelain");
   const preview = json(0, ["preview-pr", "--draft"], true);
   assert.equal(preview.mode, "preview");
+  assert.equal(preview.result.base, "develop");
   assert.equal(preview.result.range, "develop..HEAD");
   assert.equal(preview.result.head, "feat/7-work");
-  assert.match(preview.result.body, /feat\(7\): work/);
+  assert.equal(preview.result.title, "feat(7): work");
+  assert.equal(preview.result.body, "Refs #7\n- feat(7): work");
+  assert.deepEqual(preview.result.references, ["Refs #7"]);
   assert.equal(preview.result.draft, true);
   assert.equal(preview.warnings[0].code, "LOCAL_REFS_ONLY");
+  const text = run(["preview-pr", "--draft"], true);
+  assert.equal(text.status, 0, text.stderr);
+  assert.ok(text.stdout.includes(preview.result.body));
   assert.equal(json(3, ["preview-pr", "--base", "absent"], true).errors[0].code, "GIT_BRANCH_MISSING");
   assert.equal(git("status", "--porcelain"), before);
 });

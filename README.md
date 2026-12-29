@@ -56,7 +56,6 @@ All commands need Node.js 22 or newer and the installed toolkit.
 | `validate-commit-message` | One readable message file or `--message "fix: describe the change"`. Works offline. |
 | `forbid-protected-branch` | Git and a local checkout. The optional `--operation` names the operation in the error message. |
 | `init-github` | Configured GitHub owner and repository. Preview works offline with read access. Applying changes requires a writable project directory. |
-| `create-pr` | Git, a checked-out branch, a local base ref, a PR template and authenticated GitHub CLI (`gh`) with PR access. |
 | `promote-release` | Git, fetch access to both configured branches on `origin` and authenticated `gh` with PR access. |
 | `bootstrap-github` | Git checkout with an `origin` remote, authenticated `gh`, a configured repository identity, and files and permissions for the selected scopes. Use a GitHub CLI with `gh api --paginate --slurp` support for list operations. |
 
@@ -148,7 +147,7 @@ branch is a valid string but cannot be specified for a single-branch project.
   (default `develop`) for PRs and promotes to the release branch.
 - In v1 the local guard protects the resolved branch targets unless
   `branches.protected` is set. Use `[]` to disable the local guard.
-  `create-pr --base` changes the PR destination for one run only.
+  `preview-pr --base` changes the preview's destination for one run only.
 
 ### Select capabilities
 
@@ -237,32 +236,49 @@ git pull --ff-only
 git switch -c feat/123-add-example
 # Make your changes, then stage the files you intend to include.
 git commit -m "feat(123): add example"
-git push -u origin HEAD
-pnpm exec orbi-dev-tools create-pr --draft
+pnpm exec orbi-dev-tools preview-pr --base develop --draft
 ```
 
-If `develop` has no local branch yet, create it with
-`git switch --track origin/develop`. Replace `123` with the related issue
-number and use your configured integration branch. By default, PR branches
-must use `type/<issue-number>-<description>`. The CLI uses the latest valid
-Conventional Commit title (or a title derived from the branch), inserts the
-branch issue link and commit list into the PR template, and targets integration.
-Keep the local base branch current because the commit list uses `<base>..HEAD`.
-Use `--base <branch>` or `-B <branch>` to choose another base. The CLI
-validates options before running Git. Both PR commands forward supported
-[`gh pr create` options](https://cli.github.com/manual/gh_pr_create), including
-`--draft`, `--reviewer`, `--label` and `--assignee`. Repeat list options to add
-multiple values. Promotion fixes the base and head to the configured branches.
-The GitHub CLI's `--dry-run` on submission commands can still push changes.
-For a local preview use `orbi-dev-tools preview-pr --base develop --draft`.
-It reads the same template, title and commit range without contacting GitHub,
-creating a temporary file or pushing. Only `--base` and `--draft` are supported
-PR options for preview. Check for automatic `Closes #N` text on partial work.
-The local preview cannot establish remote ref freshness or issue closure.
+Use your configured base branch in place of `develop` and your issue number
+in place of `123`. By default, branches use
+`type/<issue-number>-<description>`. Keep the local base current for the
+`<base>..HEAD` commit list. The preview reads local Git and renders the
+configured PR template with a non-closing reference such as `Refs #123`.
+Use the [starter template](templates/github/PULL_REQUEST_TEMPLATE.md) or
+set `pullRequests.template` to an existing one.
 
-Use `mise run pr:create` for the equivalent task, or
-`mise run release:promote` to open the integration-to-release promotion PR.
-Promotion opens a PR; it does not merge or publish a package. Complete the
+Review the head, base, title, and Markdown body. Save the reviewed body
+to a UTF-8 file outside the checkout. Verify the target repository
+and push the reviewed branch when needed, then pass the reviewed values
+to the authenticated [GitHub CLI](https://cli.github.com/manual/gh_pr_create).
+For a branch in the target repository, the example above would use:
+
+```sh
+git push -u origin feat/123-add-example
+gh pr create --repo example-owner/example-repository \
+  --head feat/123-add-example --base develop \
+  --title "feat(123): add example" --body-file "/path/to/reviewed-pr.md" --draft
+```
+
+Set `--repo` to the intended repository. For a fork, push to your fork and
+pass `--head <user>:<branch>`. An explicit `--head` keeps the push separate
+from PR creation. For automation, use `preview-pr --json`, check the exit
+status and result, and pass `result.head`, `result.base`, and `result.title`
+as arguments. Write `result.body` to the body file and pass `--draft` when
+`result.draft` is true. GitHub CLI's `--dry-run` may still push, so use
+Orbi's preview to review without remote writes.
+
+Keep `Refs #123` when the PR delivers only part of the issue. If the PR
+completes it and you intend to close it on merge, explicitly replace that
+reference with `Closes #123` in the reviewed body and verify that the PR
+targets the repository's [default branch](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue).
+
+If you previously used `create-pr` or `mise run pr:create`, use this
+preview-and-submit workflow. Replace the old mise task with the bundled
+`pr:preview` task for local previews.
+
+Use `mise run release:promote` for the integration-to-release promotion PR.
+Promotion opens a PR. Merging and publishing remain separate steps. Complete the
 consumer release-please setup and `RELEASE_PLEASE_TOKEN` configuration before
 relying on generated release automation (tracked in #8).
 
@@ -432,7 +448,8 @@ versions without loading project configuration. Require a supported version
 and command before proceeding. A missing or malformed response from an
 older binary is an incompatibility. Unknown commands and unsupported
 versions return `COMMAND_UNSUPPORTED` or `OUTPUT_VERSION_UNSUPPORTED` in v1.
-PR submission, promotion and hook commands do not support automation flags.
+Use GitHub CLI for feature PR submission. Promotion and hook commands use
+the toolkit's text interface.
 
 The [v1 schema](templates/output/schema-v1.json) ships under
 `templates/output/` alongside the examples. Its version is independent of
@@ -456,6 +473,8 @@ and an optional field. A retryable error still requires reviewing the target.
   unavailable. A configured identity alone does not prove remote access.
 - Configuration results include the resolved profile and strategy. In
   `config show`, settings are keyed by path and retain their type and origin.
+  The resolved preview base is available as `preview-pr.base`. JSON v1 also
+  keeps `create-pr.base` as a compatibility alias.
 - Plans expose operations, reasons and dependencies. Match the IDs in
   `completed`, `failed` and `pending` to operations within that response only.
   `discoveryIncomplete: true` means discovery stopped before writing. A
@@ -477,7 +496,7 @@ Examples include [success](templates/output/examples/success.json),
 ```sh
 orbi-dev-tools validate-commit-message .git/COMMIT_EDITMSG
 orbi-dev-tools forbid-protected-branch --operation commit
-orbi-dev-tools create-pr
+orbi-dev-tools preview-pr
 orbi-dev-tools promote-release
 orbi-dev-tools bootstrap-github --only labels --dry-run
 ```

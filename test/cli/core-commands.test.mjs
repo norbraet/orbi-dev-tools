@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { createPullRequest } from "../../src/git/create-pr.mjs";
+import { join } from "node:path";
+import { executeInvocation } from "../../src/cli/cli-result.mjs";
 import { promoteRelease } from "../../src/git/promote-release.mjs";
 import { forbidProtectedBranch } from "../../src/git/forbid-protected-branch.mjs";
 
@@ -20,11 +20,8 @@ function project(t, options = {}) {
   mkdirSync(join(directory, ".github"));
   const template = join(directory, ".github/PULL_REQUEST_TEMPLATE.md");
   writeFileSync(template, "## Commits\n<!-- COMMIT_LIST -->\n<!-- LINKED_ISSUE -->\n");
-  const existingBody = join(directory, ".orbi-dev-tools-pr-body.md");
-  writeFileSync(existingBody, "Project-owned content\n");
   process.chdir(directory);
   const calls = [];
-  const bodies = [];
   const originalSpawn = childProcess.spawnSync;
   t.after(() => {
     childProcess.spawnSync = originalSpawn;
@@ -47,83 +44,90 @@ function project(t, options = {}) {
         case "rev-list": stdout = options.ahead ?? "2"; break;
         default: assert.fail(`Unexpected git command: ${args.join(" ")}`);
       }
-    } else if (command === "gh") {
-      const bodyIndex = args.indexOf("--body-file");
-      if (bodyIndex !== -1) {
-        const file = args[bodyIndex + 1];
-        bodies.push({ file, content: readFileSync(file, "utf8") });
-        assert.notEqual(dirname(file), directory);
-      }
-      status = options.ghStatus ?? 0;
-    } else {
+    } else if (command !== "gh") {
       assert.fail(`Unexpected subprocess: ${command}`);
     }
     return { status, stdout, stderr: "" };
   };
   syncBuiltinESMExports();
-  return { directory, template, existingBody, calls, bodies };
+  return { directory, template, calls };
 }
 
-test("creates a PR with the configured base, issue link, commit list, and forwarded options", async (t) => {
-  const fixture = project(t);
-  await createPullRequest(["--draft"]);
-  const gh = fixture.calls.find((call) => call.command === "gh");
-  assert.equal(gh.args[gh.args.indexOf("--base") + 1], "integration");
-  assert.equal(gh.args[gh.args.indexOf("--title") + 1], "feat(12): add feature");
-  assert.ok(gh.args.includes("--draft"));
-  assert.match(fixture.bodies[0].content, /Closes #12/);
-  assert.match(fixture.bodies[0].content, /- test\(12\): cover feature/);
-  assert.doesNotMatch(fixture.bodies[0].content, /<!-- (COMMIT_LIST|LINKED_ISSUE) -->/);
-  assert.equal(existsSync(dirname(fixture.bodies[0].file)), false);
-  assert.equal(readFileSync(fixture.existingBody, "utf8"), "Project-owned content\n");
+function preview(args = []) {
+  return executeInvocation(["preview-pr", ...args]);
+}
+
+test("previews the configured base, non-closing issue reference, and commit list without writes", t => {
+  const { directory, template, calls } = project(t);
+  const entries = readdirSync(directory, { recursive: true }).sort();
+  const original = readFileSync(template, "utf8");
+  const { response, exitCode } = preview(["--draft"]);
+  assert.equal(exitCode, 0);
+  assert.deepEqual(response.result, {
+    head: "feat/12-add-feature",
+    base: "integration",
+    title: "feat(12): add feature",
+    body: "## Commits\n- feat(12): add feature\n- test(12): cover feature\nRefs #12\n",
+    range: "integration..HEAD",
+    references: ["Refs #12"],
+    draft: true,
+  });
+  assert.ok(calls.every(({ command }) => command === "git"));
+  assert.deepEqual(readdirSync(directory, { recursive: true }).sort(), entries);
+  assert.equal(readFileSync(template, "utf8"), original);
 });
 
-test("PRs use unique temporary directories and honor an explicit base", async (t) => {
-  const fixture = project(t, { subject: "unstructured commit" });
-  await createPullRequest(["--base", "release", "--draft"]);
-  await createPullRequest([]);
-  assert.notEqual(fixture.bodies[0].file, fixture.bodies[1].file);
-  assert.ok(fixture.bodies.every(({ file }) => !existsSync(dirname(file))));
-  const gh = fixture.calls.find((call) => call.command === "gh");
-  assert.equal(gh.args.filter((arg) => arg === "--base").length, 1);
-  assert.equal(gh.args[gh.args.indexOf("--base") + 1], "release");
-  assert.equal(gh.args[gh.args.indexOf("--title") + 1], "feat: add-feature");
-  assert.ok(fixture.calls.some(({ args }) => args.includes("release..HEAD")));
+test("preview derives a title from the branch and honors an explicit base for one invocation", t => {
+  const { calls } = project(t, { subject: "unstructured commit" });
+  const { response, exitCode } = preview(["-B", "release"]);
+  assert.equal(exitCode, 0);
+  assert.equal(response.result.base, "release");
+  assert.equal(response.result.title, "feat: add-feature");
+  assert.ok(calls.some(({ args }) => args.includes("release..HEAD")));
+  assert.equal(preview().response.result.base, "integration");
 });
 
-test("cleans up PR temporary files when GitHub CLI fails", async (t) => {
-  const fixture = project(t, { ghStatus: 1 });
-  await assert.rejects(createPullRequest([]), /gh exited with status 1/);
-  assert.equal(existsSync(dirname(fixture.bodies[0].file)), false);
-  assert.equal(readFileSync(fixture.existingBody, "utf8"), "Project-owned content\n");
+test("a custom template without the issue placeholder keeps its own references", t => {
+  const { template } = project(t);
+  writeFileSync(template, "## Related work\nRefs #63\n");
+  const { response, exitCode } = preview();
+  assert.equal(exitCode, 0);
+  assert.equal(response.result.body, "## Related work\nRefs #63\n");
+  assert.deepEqual(response.result.references, []);
 });
 
-for (const [name, options, pattern] of [
-  ["detached HEAD", { branch: "" }, /detached HEAD/],
-  ["branch without an issue", { branch: "feat/add-feature" }, /must use type/],
-  ["invalid title", { branch: "unknown/12-description", subject: "unstructured" }, /Conventional Commit title/],
+for (const [name, options, exit, pattern] of [
+  ["detached HEAD", { branch: "" }, 3, /detached HEAD/],
+  ["branch without an issue", { branch: "feat/add-feature" }, 1, /must use type/],
+  ["invalid title", { branch: "unknown/12-description", subject: "unstructured" }, 1, /Conventional Commit title/],
 ]) {
-  test(`rejects ${name} before creating a PR`, async (t) => {
+  test(`rejects a PR preview for ${name}`, t => {
     const fixture = project(t, options);
-    await assert.rejects(createPullRequest([]), pattern);
+    const { response, exitCode } = preview();
+    assert.equal(exitCode, exit);
+    assert.match(response.errors[0].message, pattern);
     assert.ok(fixture.calls.every(({ command }) => command !== "gh"));
   });
 }
 
-test("rejects a missing PR template before invoking GitHub CLI", async (t) => {
+test("reports a missing PR template without invoking GitHub CLI", t => {
   const fixture = project(t);
   rmSync(fixture.template);
-  await assert.rejects(createPullRequest([]), /Pull request template not found/);
+  const { response, exitCode } = preview();
+  assert.equal(exitCode, 3);
+  assert.equal(response.errors[0].code, "PR_TEMPLATE_MISSING");
   assert.ok(fixture.calls.every(({ command }) => command !== "gh"));
 });
 
-test("allows issue-free PR branches when configured", async (t) => {
-  const fixture = project(t, {
+test("allows issue-free PR branches when configured", t => {
+  project(t, {
     branch: "feat/add-feature",
     config: { pullRequests: { requireIssueBranchPrefix: false } },
   });
-  await createPullRequest([]);
-  assert.doesNotMatch(fixture.bodies[0].content, /Closes #/);
+  const { response, exitCode } = preview();
+  assert.equal(exitCode, 0);
+  assert.deepEqual(response.result.references, []);
+  assert.doesNotMatch(response.result.body, /(?:Refs|Closes) #/);
 });
 
 test("promotes the configured remote branches with forwarded options", async (t) => {
@@ -165,33 +169,39 @@ test("invalid options fail before Git, Bash or GitHub commands", async (t) => {
     [forbidProtectedBranch, ["--operation"], /--operation/],
     [forbidProtectedBranch, ["--operation", "--push"], /--operation/],
     [forbidProtectedBranch, ["--op", "push"], /--op/],
-    [createPullRequest, ["--base"], /--base/],
-    [createPullRequest, ["--base", "--draft"], /--base/],
-    [createPullRequest, ["--base", "  "], /--base/],
-    [createPullRequest, ["--base=invalid..ref"], /--base/],
-    [createPullRequest, ["--base", "main", "-B", "next"], /--base/],
-    [createPullRequest, ["--reviewer"], /--reviewer/],
     [promoteRelease, ["--draf"], /--draf/],
     [promoteRelease, ["--base", "other"], /--base/],
   ]) {
     await assert.rejects(command(args), expected);
+  }
+  for (const args of [
+    ["--base"],
+    ["--base", "--draft"],
+    ["--base", "  "],
+    ["--base=invalid..ref"],
+    ["--base", "main", "-B", "next"],
+    ["--reviewer"],
+  ]) {
+    const { response, exitCode } = preview(args);
+    assert.equal(exitCode, 2);
+    assert.equal(response.errors[0].code, "USAGE_INVALID");
   }
   assert.deepEqual(calls, []);
 });
 
 test("removed ruleset settings stop external commands before any subprocess", async (t) => {
   const { calls } = project(t, { config: { github: { requiredStatusChecks: ["CI"] } } });
-  for (const command of [forbidProtectedBranch, createPullRequest, promoteRelease]) {
+  for (const command of [forbidProtectedBranch, promoteRelease]) {
     await assert.rejects(command([]), /github.requiredStatusChecks/);
   }
+  assert.match(preview().response.errors[0].message, /github.requiredStatusChecks/);
   assert.deepEqual(calls, []);
 });
 
-test("preserves repeatable gh flags, aliases and values around an inline base", async (t) => {
+test("release promotion preserves repeatable gh flags, aliases and values", async (t) => {
   const { calls } = project(t);
-  await createPullRequest(["-r", "dev", "--base=next", "--label", "area: cli", "--label=bug", "-d"]);
+  await promoteRelease(["-r", "dev", "--label", "area: cli", "--label=bug", "-d"]);
   const gh = calls.find(call => call.command === "gh");
-  assert.ok(calls.some(call => call.args.includes("next..HEAD")));
-  assert.deepEqual(gh.args.slice(2, 4), ["--base", "next"]);
-  assert.deepEqual(gh.args.slice(8), ["-r", "dev", "--label", "area: cli", "--label=bug", "-d"]);
+  assert.deepEqual(gh.args.slice(2, 6), ["--base", "release", "--head", "integration"]);
+  assert.deepEqual(gh.args.slice(10), ["-r", "dev", "--label", "area: cli", "--label=bug", "-d"]);
 });

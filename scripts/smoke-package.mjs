@@ -149,7 +149,10 @@ try {
   assert.deepEqual(template.github.bootstrap, []);
   assert.equal(template.github.stale.enabled, false);
 
-  assert.match(cli(["--help"]), /Usage:.*orbi-dev-tools/);
+  const help = cli(["--help"]);
+  assert.match(help, /Usage:.*orbi-dev-tools/);
+  assert.match(help, /\bpreview-pr\b/);
+  assert.doesNotMatch(help, /^\s+create-pr\b/m);
   const outputSchema = consumerRequire("@norbraet/orbi-dev-tools/templates/output/schema-v1.json");
   const discovery = JSON.parse(cli(["capabilities", "--json"]));
   assert.equal(discovery.schemaVersion, outputSchema.properties.schemaVersion.const);
@@ -200,6 +203,19 @@ try {
     readFileSync(join(consumer, ".github/workflows/ci.yml"), "utf8"),
     /branches: \["stable", "next"\]/,
   );
+
+  const git = (...args) => execute("git", args, consumer);
+  git("init", "--quiet", "-b", "next");
+  git("config", "user.name", "Package Smoke");
+  git("config", "user.email", "smoke@example.test");
+  git("config", "core.hooksPath", ".disabled-hooks");
+  git("commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m", "chore: base");
+  git("switch", "--quiet", "-c", "feat/7-partial-work");
+  git("commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m", "feat(7): partial work");
+  const { result: preview } = JSON.parse(cli(["preview-pr", "--json"]));
+  assert.equal(preview.base, "next");
+  assert.match(preview.body, /^Refs #7$/m);
+  assert.doesNotMatch(preview.body, /Closes #7/);
 
   output = execute(
     process.execPath,

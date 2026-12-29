@@ -5,9 +5,9 @@
 description = "Synchronize selected GitHub resources (labels by default)"
 run = "pnpm exec orbi-dev-tools bootstrap-github"
 
-[tasks."pr:create"]
-description = "Create a pull request from the current feature branch"
-run = "pnpm exec orbi-dev-tools create-pr"
+[tasks."pr:preview"]
+description = "Preview a pull request from the current feature branch"
+run = "pnpm exec orbi-dev-tools preview-pr"
 
 [tasks."release:promote"]
 description = "Open the configured integration-to-release promotion pull request"

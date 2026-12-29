@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { inspectConfig } from "../config/config-inspection.mjs";
 import { planInitialization } from "../github/init-github.mjs";
 import { planBootstrap } from "../github/bootstrap-github.mjs";
-import { createPullRequest, previewPullRequest } from "../git/create-pr.mjs";
+import { previewPullRequest } from "../git/preview-pr.mjs";
 import { forbidProtectedBranch } from "../git/forbid-protected-branch.mjs";
 import { promoteRelease } from "../git/promote-release.mjs";
 import { validateCommitMessage } from "../git/validate-commit-message.mjs";
@@ -41,10 +41,6 @@ const commands = {
   "forbid-protected-branch": {
     usage: "[--operation <name>]",
     runText: forbidProtectedBranch,
-  },
-  "create-pr": {
-    usage: "[--base <branch>] [gh pr create options]",
-    runText: createPullRequest,
   },
   "promote-release": {
     usage: "[gh pr create options]",
