@@ -126,16 +126,16 @@ try {
     "templates/orbi-dev-tools.json",
     "templates/github/workflows/ci.yml",
     "templates/github/workflows/stale.yml",
-    "src/github-stale.mjs",
+    "src/github/github-stale.mjs",
     "templates/github/labels.yml",
     "templates/github/milestones.yml",
     "templates/github/project.yml",
-    "src/github-yaml.mjs",
-    "src/github-milestones.mjs",
-    "src/github-project.mjs",
-    "src/plan.mjs",
-    "src/plan-execution.mjs",
-    "src/plan-output.mjs",
+    "src/github/github-yaml.mjs",
+    "src/github/github-milestones.mjs",
+    "src/github/github-project.mjs",
+    "src/planning/plan.mjs",
+    "src/planning/plan-execution.mjs",
+    "src/planning/plan-output.mjs",
   ]) {
     assert.ok(
       existsSync(join(installed, asset)),
@@ -192,8 +192,8 @@ try {
   assert.equal(existsSync(join(consumer, ".github")), false);
   cli(["init-github"]);
   assert.match(cli(["init-github", "--force", "--dry-run"]), /No changes required/);
-  const { readProject } = await import(pathToFileURL(join(installed, "src/github-project.mjs")));
-  const { readMilestones } = await import(pathToFileURL(join(installed, "src/github-milestones.mjs")));
+  const { readProject } = await import(pathToFileURL(join(installed, "src/github/github-project.mjs")));
+  const { readMilestones } = await import(pathToFileURL(join(installed, "src/github/github-milestones.mjs")));
   assert.equal(readProject(join(consumer, ".github/project.yml")).title, "Team: Platform #1");
   assert.equal(readMilestones(join(consumer, ".github/milestones.yml")).length, 3);
   assert.match(
