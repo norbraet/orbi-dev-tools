@@ -1,5 +1,4 @@
 import { resolve } from "node:path";
-import { parseOptions } from "../cli/arguments.mjs";
 import { preparePolicies } from "./bootstrap-policies.mjs";
 import { prepareProject } from "./bootstrap-project.mjs";
 import { loadConfig } from "../config/config.mjs";
@@ -8,7 +7,6 @@ import { readMilestones } from "./github-milestones.mjs";
 import { readProject } from "./github-project.mjs";
 import { verifyTarget } from "./github-target.mjs";
 import { createPlan } from "../planning/plan.mjs";
-import { runPlan } from "../planning/plan-execution.mjs";
 import { problem } from "../diagnostics.mjs";
 
 function prepareLabels(client, labels, add) {
@@ -89,11 +87,4 @@ export function planBootstrap({ cwd = process.cwd(), execute, selected } = {}) {
       state: { root, view: client.view, labels, milestones, project },
     };
   });
-}
-
-export const bootstrapOptions = { "dry-run": { type: "boolean" }, only: { type: "string" } };
-
-export async function bootstrapGitHub(args, options = {}) {
-  const { values } = parseOptions(args, bootstrapOptions);
-  return runPlan(planBootstrap({ ...options, selected: values.only?.split(",") }), values["dry-run"]);
 }

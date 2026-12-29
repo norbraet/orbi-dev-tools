@@ -54,14 +54,32 @@ test("all shipped examples match the draft-07 output contract", () => {
   assert.deepEqual(statuses, new Set(["success", "failure", "partial", "blocked"]));
 });
 
-test("discovery is independent of invalid project settings and unsupported flags never submit", t => {
-  const { config, json } = fixture(t);
+test("help and discovery preserve command coverage without loading project settings", t => {
+  const { config, json, run } = fixture(t);
   config({ schemaVersion: 9 });
   const result = json(0, ["capabilities", "--output-version=1"]).result;
   assert.deepEqual(result.outputVersions, [1]);
-  assert.ok(result.commands.some(item => item.name === "preview-pr"));
+  const commands = [
+    ["capabilities", ["read"]],
+    ["config validate", ["read"]],
+    ["config show", ["read"]],
+    ["preview-pr", ["preview"]],
+    ["init-github", ["preview", "apply"]],
+    ["bootstrap-github", ["preview", "apply"]],
+  ];
+  assert.deepEqual(result.commands, commands.map(([name, modes]) =>
+    ({ name, modes, json: true, nonInteractive: true })));
+  const help = run(["--help"]);
+  assert.equal(help.status, 0, help.stderr);
+  const lines = help.stdout.split(/\r?\n/).filter(line => line.startsWith("  "));
+  const textOnly = ["validate-commit-message", "forbid-protected-branch", "create-pr", "promote-release"];
+  const names = [...commands.map(([name]) => name), ...textOnly];
+  assert.equal(lines.length, names.length);
+  for (const name of names) {
+    assert.ok(lines.some(line => line.trimStart() === name || line.trimStart().startsWith(name + " ")), name);
+  }
   assert.equal(json(1, ["config", "validate"]).errors[0].code, "CONFIG_VERSION_UNSUPPORTED");
-  for (const cmd of ["create-pr", "promote-release", "constructor", "unknown"]) {
+  for (const cmd of [...textOnly, "constructor", "unknown"]) {
     assert.equal(json(2, [cmd]).errors[0].code, "COMMAND_UNSUPPORTED");
   }
   assert.equal(json(2, ["config", "show", "--output-version=9"]).errors[0].code, "OUTPUT_VERSION_UNSUPPORTED");

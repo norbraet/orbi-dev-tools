@@ -1,9 +1,6 @@
-import { readFileSync } from "node:fs";
 import { parseOptions } from "./arguments.mjs";
-import { inspectConfig, printConfig } from "../config/config-inspection.mjs";
-import { initializationOptions, planInitialization } from "../github/init-github.mjs";
-import { bootstrapOptions, planBootstrap } from "../github/bootstrap-github.mjs";
-import { previewPullRequest } from "../git/create-pr.mjs";
+import { getCommand, structuredCommands } from "./commands.mjs";
+import { printConfig } from "../config/config-inspection.mjs";
 import { runUnattended } from "../command.mjs";
 import { applyPlan } from "../planning/plan-execution.mjs";
 import { printPlan } from "../planning/plan-output.mjs";
@@ -13,54 +10,22 @@ const automation = {
   json: { type: "boolean" }, "non-interactive": { type: "boolean" },
   apply: { type: "boolean" }, "output-version": { type: "string" },
 };
-const commands = {
-  capabilities: { modes: ["read"], run: capabilities },
-  "config validate": { modes: ["read"], run: inspectConfig },
-  "config show": {
-    modes: ["read"], options: { only: { type: "string" }, base: { type: "string" } },
-    run: (values, context) => inspectConfig(values, context, true),
-  },
-  "preview-pr": {
-    modes: ["preview"], options: { base: { type: "string", short: "B" }, draft: { type: "boolean" } },
-    run: previewPullRequest,
-  },
-  "init-github": {
-    modes: ["preview", "apply"], options: initializationOptions,
-    plan: (values, context) => planInitialization({ ...context, force: values.force }),
-  },
-  "bootstrap-github": {
-    modes: ["preview", "apply"], options: bootstrapOptions,
-    plan: (values, context) => planBootstrap({ ...context, selected: values.only?.split(",") }),
-  },
-};
-
-function capabilities() {
-  const { version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
-  const supported = Object.entries(commands).map(([name, { modes }]) =>
-    ({ name, modes, json: true, nonInteractive: true }));
-  return { result: { cliVersion: version, outputVersions: [1], commands: supported } };
-}
-
 export function hasAutomationFlag(args) {
   return args.some(arg => arg.startsWith("--") && Object.hasOwn(automation, arg.slice(2).split("=", 1)[0]));
 }
 
-export function supportsCommand(name) {
-  return name === "config" || Object.hasOwn(commands, name);
-}
-
 // Allow flags before or after a command. Validate its options before any discovery.
-const allOptions = Object.assign({}, automation, ...Object.values(commands).map(cmd => cmd.options));
+const allOptions = Object.assign({}, automation, ...structuredCommands.map(([, command]) => command.options));
 
 function parseInvocation(args, response) {
   const { values, positionals } = parseOptions(args, allOptions, true);
   const [command, action] = positionals;
   const name = command === "config" ? "config " + action : command;
-  if (!Object.hasOwn(commands, name) || command.includes(" ")) {
+  const handler = getCommand(name);
+  if (!handler?.modes || command.includes(" ")) {
     throw problem("COMMAND_UNSUPPORTED", "This command does not support structured execution.");
   }
   response.command = name;
-  const handler = commands[name];
   if (positionals.length !== (command === "config" ? 2 : 1)) {
     throw problem("USAGE_INVALID", "Unexpected command argument.");
   }

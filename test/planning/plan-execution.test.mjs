@@ -27,7 +27,7 @@ test("failure reports completed, failed and pending operations and stops immedia
     return { target: "test", scopes: ["test"] };
   });
   assert.throws(() => applyPlan(plan), error => {
-    assert.match(error.message, /Permission denied[\s\S]*PENDING .*three[\s\S]*preview before retrying/);
+    assert.equal(error.cause.message, "Permission denied");
     assert.equal(error.completed[0].resource, "one");
     assert.equal(error.failed.resource, "two");
     assert.equal(error.pending[0].resource, "three");

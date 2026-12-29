@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createPlan } from "../../src/planning/plan.mjs";
-import { runPlan } from "../../src/planning/plan-execution.mjs";
+import { printPlan } from "../../src/planning/plan-output.mjs";
 
 test("preview reports dependencies and counts without exposing snapshots or applying writes", t => {
   const lines = [];
@@ -12,7 +12,7 @@ test("preview reports dependencies and counts without exposing snapshots or appl
     add("project", "manual", "Configure views");
     return { target: "org/repo", scopes: ["project"] };
   });
-  runPlan(plan, true);
+  printPlan(plan.report, true);
   assert.match(lines.join("\n"), /Priority .*depends on creating Board/);
   assert.ok(lines.includes("Summary: 2 create, 1 manual"));
   assert.doesNotMatch(JSON.stringify(plan.report) + lines.join(""), /private/);

@@ -12,12 +12,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { initializeGitHub, planInitialization } from "../../src/github/init-github.mjs";
+import { executeInvocation } from "../../src/cli/cli-result.mjs";
+import { planInitialization } from "../../src/github/init-github.mjs";
 import { applyPlan } from "../../src/planning/plan-execution.mjs";
 import { readProject } from "../../src/github/github-project.mjs";
 
-async function withProject(callback, projectName = "Example Delivery") {
-  const previousDirectory = process.cwd();
+function withProject(callback, projectName = "Example Delivery") {
   const directory = mkdtempSync(join(tmpdir(), "orbi-dev-tools-"));
   writeFileSync(
     join(directory, ".orbi-dev-tools.json"),
@@ -33,13 +33,17 @@ async function withProject(callback, projectName = "Example Delivery") {
       },
     }),
   );
-  process.chdir(directory);
   try {
-    await callback(directory);
+    callback(directory);
   } finally {
-    process.chdir(previousDirectory);
     rmSync(directory, { recursive: true, force: true });
   }
+}
+
+function initialize(cwd, args = [], expectedExit = 0) {
+  const { response, exitCode } = executeInvocation(["init-github", ...args], { cwd });
+  assert.equal(exitCode, expectedExit, JSON.stringify(response.errors));
+  return response;
 }
 
 function snapshot(root) {
@@ -50,53 +54,52 @@ function snapshot(root) {
   });
 }
 
-test("preview and forced preview preserve all bytes and timestamps", async () => {
-  await withProject(async root => {
+test("preview and forced preview preserve all bytes and timestamps", () => {
+  withProject(root => {
     const empty = snapshot(root);
-    await initializeGitHub(["--dry-run"]);
+    initialize(root, ["--dry-run"]);
     assert.deepEqual(snapshot(root), empty);
-    await initializeGitHub([]);
+    initialize(root);
     const generated = snapshot(root);
-    await initializeGitHub(["--force"]);
+    initialize(root, ["--force"]);
     assert.deepEqual(snapshot(root), generated);
     const file = join(root, ".github/project.yml");
     writeFileSync(file, "custom");
     const customized = snapshot(root);
     for (const force of [false, true]) {
-      const { operations } = planInitialization({ force }).report;
+      const { operations } = initialize(root, force ? ["--dry-run", "--force"] : ["--dry-run"]).result;
       assert.equal(operations.filter(op => op.action !== "skip").length, 1);
       assert.equal(operations.find(op => op.resource.endsWith("project.yml")).action,
         force ? "update" : "preserve");
-      await initializeGitHub(force ? ["--dry-run", "--force"] : ["--dry-run"]);
       assert.deepEqual(snapshot(root), customized);
     }
-    const reviewed = planInitialization({ force: true });
+    const reviewed = planInitialization({ cwd: root, force: true });
     writeFileSync(file, "new customization");
     assert.throws(() => applyPlan(reviewed), /changed/);
     assert.equal(readFileSync(file, "utf8"), "new customization");
   });
 });
 
-test("rejects stale targets, blocked paths and linked directories before writing", async () => {
-  await withProject(async root => {
-    const plan = planInitialization();
+test("rejects stale targets, blocked paths and linked directories before writing", () => {
+  withProject(root => {
+    const plan = planInitialization({ cwd: root });
     const config = join(root, ".orbi-dev-tools.json");
     writeFileSync(config, readFileSync(config, "utf8").replace("example-owner", "other-owner"));
     assert.throws(() => applyPlan(plan), /changed/);
     const target = join(root, ".github");
     writeFileSync(target, "blocked");
-    await assert.rejects(initializeGitHub(["--force"]), /conflicts/);
+    assert.equal(initialize(root, ["--force"], 1).errors[0].code, "PLAN_CONFLICT");
     assert.equal(readFileSync(target, "utf8"), "blocked");
     rmSync(target);
     symlinkSync(root, target, process.platform === "win32" ? "junction" : "dir");
-    await assert.rejects(initializeGitHub(["--force"]), /conflicts/);
+    assert.equal(initialize(root, ["--force"], 1).errors[0].code, "PLAN_CONFLICT");
     assert.deepEqual(readdirSync(root).sort(), [".github", ".orbi-dev-tools.json"]);
   });
 });
 
-test("creates the GitHub baseline using local configuration", async () => {
-  await withProject(async (directory) => {
-    await initializeGitHub([]);
+test("creates the GitHub baseline using local configuration", () => {
+  withProject(directory => {
+    initialize(directory);
     assert.equal(existsSync(join(directory, ".github/workflows/ci.yml")), true);
     assert.match(
       readFileSync(join(directory, ".github/CODEOWNERS"), "utf8"),
@@ -138,26 +141,26 @@ test("creates the GitHub baseline using local configuration", async () => {
   });
 });
 
-test("initialization keeps YAML punctuation and template tokens literal", async () => {
+test("initialization keeps YAML punctuation and template tokens literal", () => {
   const title = "Team: Platform #1 {{REPOSITORY}}";
-  await withProject(async directory => {
-    await initializeGitHub([]);
+  withProject(directory => {
+    initialize(directory);
     assert.equal(readProject(join(directory, ".github/project.yml")).title, title);
   }, title);
 });
 
-test("preserves existing files unless --force is supplied", async () => {
-  await withProject(async (directory) => {
-    await initializeGitHub([]);
+test("preserves existing files unless --force is supplied", () => {
+  withProject(directory => {
+    initialize(directory);
     const file = join(directory, ".github/workflows/ci.yml");
     const original = readFileSync(file, "utf8");
     const customized = "# Project-owned workflow\n";
     writeFileSync(file, customized);
 
-    await initializeGitHub([]);
+    initialize(directory);
     assert.equal(readFileSync(file, "utf8"), customized);
 
-    await initializeGitHub(["--force"]);
+    initialize(directory, ["--force"]);
     assert.equal(readFileSync(file, "utf8"), original);
   });
 });

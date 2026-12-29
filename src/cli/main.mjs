@@ -1,31 +1,12 @@
 import { basename } from "node:path";
-import { validateCommitMessage } from "../git/validate-commit-message.mjs";
-import { forbidProtectedBranch } from "../git/forbid-protected-branch.mjs";
-import { createPullRequest } from "../git/create-pr.mjs";
-import { promoteRelease } from "../git/promote-release.mjs";
-import { executeInvocation, printResult, hasAutomationFlag, supportsCommand } from "./cli-result.mjs";
-
-const commands = {
-  "validate-commit-message": validateCommitMessage,
-  "forbid-protected-branch": forbidProtectedBranch,
-  "create-pr": createPullRequest,
-  "promote-release": promoteRelease,
-};
+import { executeInvocation, printResult, hasAutomationFlag } from "./cli-result.mjs";
+import { commandUsage, getCommand } from "./commands.mjs";
 
 function printUsage() {
   console.log(`Usage: ${basename(process.argv[1])} <command> [options]
 
 Commands:
-  capabilities
-  preview-pr [--base <branch>] [--draft]
-  config validate
-  config show [--only <scope,scope,...>] [--base <branch>]
-  validate-commit-message <file> | --message <message>
-  forbid-protected-branch [--operation <name>]
-  create-pr [--base <branch>] [gh pr create options]
-  promote-release [gh pr create options]
-  bootstrap-github [--only <scope,scope,...>] [--dry-run] (v1: select scopes explicitly)
-  init-github [--force] [--dry-run]
+${commandUsage}
 
 Automation: --json (implies --non-interactive), --non-interactive, --output-version=1.
 Use capabilities for supported commands. Automated init-github and bootstrap-github
@@ -36,9 +17,10 @@ Configuration: .orbi-dev-tools.json in the current project or a parent directory
 
 const args = process.argv.slice(2);
 const [command, ...arguments_] = args;
+const handler = getCommand(command);
 const json = args.some(arg => arg === "--json" || arg.startsWith("--json="));
 const commandHelp = arguments_.length === 1 && ["--help", "-h"].includes(arguments_[0]);
-if (hasAutomationFlag(args) || (supportsCommand(command) && !commandHelp)) {
+if (hasAutomationFlag(args) || ((command === "config" || handler?.modes) && !commandHelp)) {
   const { response, exitCode } = executeInvocation(args);
   if (json) console.log(JSON.stringify(response));
   else printResult(response);
@@ -46,13 +28,13 @@ if (hasAutomationFlag(args) || (supportsCommand(command) && !commandHelp)) {
 } else if (!command || command === "--help" || command === "-h" || commandHelp) {
   printUsage();
   process.exitCode = command ? 0 : 2;
-} else if (!Object.hasOwn(commands, command)) {
+} else if (!handler?.runText) {
   console.error(`Unknown command: ${command}`);
   printUsage();
   process.exitCode = 2;
 } else {
   try {
-    await commands[command](arguments_);
+    await handler.runText(arguments_);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

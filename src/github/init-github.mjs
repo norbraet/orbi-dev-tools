@@ -1,7 +1,6 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseOptions } from "../cli/arguments.mjs";
 import { includesTemplate } from "../config/capabilities.mjs";
 import { problem } from "../diagnostics.mjs";
 import { loadConfig } from "../config/config.mjs";
@@ -9,7 +8,6 @@ import { renderProject } from "./github-project.mjs";
 import { describeStalePolicy, renderStaleLabels, renderStaleWorkflow, staleLabel } from "./github-stale.mjs";
 import { parseDefinition } from "./github-yaml.mjs";
 import { createPlan } from "../planning/plan.mjs";
-import { runPlan } from "../planning/plan-execution.mjs";
 
 const templates = fileURLToPath(new URL("../../templates/github/", import.meta.url));
 const staleWorkflow = join("workflows", "stale.yml");
@@ -139,11 +137,4 @@ export function planInitialization({ cwd = process.cwd(), force = false } = {}) 
     }
     return { target: `${host}/${owner}/${repositoryName}`, root, scopes: ["local"] };
   });
-}
-
-export const initializationOptions = { force: { type: "boolean" }, "dry-run": { type: "boolean" } };
-
-export async function initializeGitHub(args) {
-  const { values } = parseOptions(args, initializationOptions);
-  return runPlan(planInitialization({ force: values.force }), values["dry-run"]);
 }
