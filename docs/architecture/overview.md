@@ -184,6 +184,25 @@ The practical test for Orbi is whether a different contributor can pick up
 the work on another machine, explain why it matters, verify what has already
 been done and continue safely without reconstructing the previous conversation.
 
+## Source layout
+
+The executable in [`bin/`](../../bin/) starts the CLI. Runtime modules are
+grouped by responsibility:
+
+| Location | Responsibility |
+| --- | --- |
+| [`src/cli/`](../../src/cli/) | Command dispatch, arguments, and result rendering. |
+| [`src/config/`](../../src/config/) | Configuration loading, validation, capability selection, and inspection. |
+| [`src/planning/`](../../src/planning/) | Change plans, rechecks, and execution. |
+| [`src/github/`](../../src/github/) | Local scaffolding, authenticated bootstrap, and GitHub resource handling. |
+| [`src/git/`](../../src/git/) | Commit and branch checks, PR preparation, and release promotion. |
+
+Subprocess execution and diagnostics are shared modules at the top of
+`src/`. Bundled schemas and templates stay in [`templates/`](../../templates/)
+and package and release checks stay in [`scripts/`](../../scripts/).
+[`test/`](../../test/) groups CLI, configuration, GitHub, and planning tests
+outside the packaged runtime. Small standalone suites stay at its top level.
+
 ## Implementation references
 
 - [Product direction and first ADRs · #46](https://github.com/norbraet/orbi-dev-tools/issues/46)

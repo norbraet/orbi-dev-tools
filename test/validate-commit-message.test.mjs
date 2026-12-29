@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { validateCommitMessage } from '../src/validate-commit-message.mjs';
+import { validateCommitMessage } from '../src/git/validate-commit-message.mjs';
 
 test('validates a commit-message file', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'orbi-dev-tools-'));

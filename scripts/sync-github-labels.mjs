@@ -1,4 +1,4 @@
-import { readLabels, synchronizeLabels } from "../src/github-labels.mjs";
+import { readLabels, synchronizeLabels } from "../src/github/github-labels.mjs";
 
 const [file, repository, ...options] = process.argv.slice(2);
 

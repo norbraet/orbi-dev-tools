@@ -38,6 +38,6 @@ us to test optional combinations and manage compatibility across commands.
 
 ## Evidence
 
-The [command registry](../../bin/orbi-dev-tools.mjs) already dispatches to
-separate modules. [Local setup](../../src/init-github.mjs) and
-[GitHub bootstrap](../../src/bootstrap-github.mjs) illustrate the split.
+The [CLI dispatcher](../../src/cli/main.mjs) routes commands to separate
+modules. [Local setup](../../src/github/init-github.mjs) and
+[GitHub bootstrap](../../src/github/bootstrap-github.mjs) illustrate the split.

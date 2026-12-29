@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { branchContainsIssue, conventionalCommitHeaderIsValid } from '../src/conventional-commits.mjs';
+import { branchContainsIssue, conventionalCommitHeaderIsValid } from '../src/git/conventional-commits.mjs';
 
 const types = ['feat', 'fix', 'chore'];
 
