@@ -563,6 +563,14 @@ The previous workflow permission changes require additionally selecting
 `ORBI_DEV_TOOLS_*` path and branch overrides into the corresponding
 JSON fields and unset them before running the wrapper.
 
+The packaged `scripts/sync-github-labels.mjs` is a compatibility entry point
+covered by the label tests and the packed-consumer smoke test. It accepts a
+labels file and an explicit repository, and sends `gh label create --force`
+for each label when applying. Its `--dry-run` prints those commands without
+calling GitHub, and passing `--validate` in place of the repository checks only
+the file. For verified targets and create, update, and skip decisions, use
+`bootstrap-github --only labels`.
+
 Both preview and apply validate the selected files and complete discovery
 before writing. Ambiguous Project titles and failed
 reads stop the run. Preview performs live reads and cannot guarantee write

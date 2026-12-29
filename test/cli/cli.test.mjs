@@ -64,6 +64,9 @@ test("offline previews, typos and extra arguments never generate files", (t) => 
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /option|argument/i);
   }
+  const bootstrap = run("bootstrap-github", "--dryrun");
+  assert.equal(bootstrap.status, 1);
+  assert.match(bootstrap.stderr, /--dryrun/);
   assert.equal(run("init-github", "--help").status, 0);
 });
 

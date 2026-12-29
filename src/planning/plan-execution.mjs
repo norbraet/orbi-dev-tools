@@ -1,4 +1,3 @@
-import { printPlan } from "./plan-output.mjs";
 import { problem } from "../diagnostics.mjs";
 
 export function applyPlan(plan, { preview = false } = {}) {
@@ -17,24 +16,9 @@ export function applyPlan(plan, { preview = false } = {}) {
       apply();
     } catch (cause) {
       const pending = writes.slice(index + 1).map(write => write.operation);
-      const message = [
-        `FAILED [${operation.scope}] ${operation.resource}: ${cause.message}`,
-        ...pending.map(op => `PENDING [${op.scope}] ${op.resource}`),
-        `${completed.length} completed, 1 failed, ${pending.length} pending.`,
-        "Inspect the target and run a new preview before retrying. Earlier changes were not rolled back.",
-      ].join("\n");
-      throw Object.assign(new Error(message, { cause }), { completed, failed: operation, pending });
+      throw Object.assign(new Error(cause.message, { cause }), { completed, failed: operation, pending });
     }
     completed.push(operation);
   }
   return completed;
-}
-
-export function runPlan(plan, preview) {
-  printPlan(plan.report, preview);
-  if (!preview) {
-    const completed = applyPlan(plan);
-    for (const op of completed) console.log(`COMPLETED [${op.scope}] ${op.resource}`);
-    return completed;
-  }
 }

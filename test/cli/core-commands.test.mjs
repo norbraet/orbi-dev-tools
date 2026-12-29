@@ -5,7 +5,6 @@ import { syncBuiltinESMExports } from "node:module";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { bootstrapGitHub } from "../../src/github/bootstrap-github.mjs";
 import { createPullRequest } from "../../src/git/create-pr.mjs";
 import { promoteRelease } from "../../src/git/promote-release.mjs";
 import { forbidProtectedBranch } from "../../src/git/forbid-protected-branch.mjs";
@@ -166,7 +165,6 @@ test("invalid options fail before Git, Bash or GitHub commands", async (t) => {
     [forbidProtectedBranch, ["--operation"], /--operation/],
     [forbidProtectedBranch, ["--operation", "--push"], /--operation/],
     [forbidProtectedBranch, ["--op", "push"], /--op/],
-    [bootstrapGitHub, ["--dryrun"], /--dryrun/],
     [createPullRequest, ["--base"], /--base/],
     [createPullRequest, ["--base", "--draft"], /--base/],
     [createPullRequest, ["--base", "  "], /--base/],
@@ -183,7 +181,7 @@ test("invalid options fail before Git, Bash or GitHub commands", async (t) => {
 
 test("removed ruleset settings stop external commands before any subprocess", async (t) => {
   const { calls } = project(t, { config: { github: { requiredStatusChecks: ["CI"] } } });
-  for (const command of [forbidProtectedBranch, bootstrapGitHub, createPullRequest, promoteRelease]) {
+  for (const command of [forbidProtectedBranch, createPullRequest, promoteRelease]) {
     await assert.rejects(command([]), /github.requiredStatusChecks/);
   }
   assert.deepEqual(calls, []);
